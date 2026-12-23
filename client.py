@@ -27,8 +27,18 @@ class PeerClient:
             h.update(extra)
         return h
 
-    def _req_json(self, path, method="GET", timeout=5):
-        req = urllib.request.Request(self.base_url + path, headers=self._headers(), method=method)
+    def _req_json(self, path, method="GET", payload=None, timeout=15):
+        data = None
+        extra = {}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            extra["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            self.base_url + path,
+            data=data,
+            headers=self._headers(extra),
+            method=method,
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -66,7 +76,7 @@ class PeerClient:
         url = f"{self.base_url}/api/{endpoint}/{item_id}?{urllib.parse.urlencode(params)}"
         req = urllib.request.Request(url, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 done = 0
                 start_t = time.time()
@@ -120,7 +130,7 @@ class PeerClient:
         total_len = len(header_bytes) + file_size + len(footer)
 
         parsed = urllib.parse.urlparse(self.base_url)
-        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=60)
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=120)
         try:
             headers = self._headers({
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -168,3 +178,25 @@ class PeerClient:
     def delete_file(self, item_id, sub):
         q = urllib.parse.urlencode({"sub": sub})
         return self._req_json(f"/api/delete/{item_id}?{q}", method="DELETE")
+
+    def rename_item(self, item_id, sub, new_name):
+        return self._req_json(f"/api/rename/{item_id}", method="POST", payload={"sub": sub, "new_name": new_name})
+
+    def create_folder(self, item_id, sub, name):
+        return self._req_json(f"/api/mkdir/{item_id}", method="POST", payload={"sub": sub, "name": name})
+
+    def copy_item(self, src_id, src_sub, dst_id, dst_sub):
+        return self._req_json(
+            "/api/copy",
+            method="POST",
+            payload={"src_id": src_id, "src_sub": src_sub, "dst_id": dst_id, "dst_sub": dst_sub},
+            timeout=120,
+        )
+
+    def move_item(self, src_id, src_sub, dst_id, dst_sub):
+        return self._req_json(
+            "/api/move",
+            method="POST",
+            payload={"src_id": src_id, "src_sub": src_sub, "dst_id": dst_id, "dst_sub": dst_sub},
+            timeout=120,
+        )

@@ -4,6 +4,7 @@ import re
 import json
 import uuid
 import time
+import shutil
 import socket
 import zipfile
 import mimetypes
@@ -28,11 +29,31 @@ def format_size(size_bytes):
 
 
 def clean_filename(filename):
-    name = os.path.basename(filename).strip()
+    name = os.path.basename(str(filename)).strip()
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
     if not name or name in (".", ".."):
-        return "fisier_nou"
+        return "element_nou"
     return name
+
+
+def _is_within(base, target):
+    base_abs = os.path.abspath(base)
+    target_abs = os.path.abspath(target)
+    try:
+        return os.path.commonpath([base_abs, target_abs]) == base_abs
+    except ValueError:
+        return False
+
+
+def unique_path(folder, filename):
+    safe = clean_filename(filename)
+    base, ext = os.path.splitext(safe)
+    candidate = safe
+    n = 1
+    while os.path.exists(os.path.join(folder, candidate)):
+        candidate = f"{base}_{n}{ext}"
+        n += 1
+    return os.path.join(folder, candidate)
 
 
 class ConfigManager:
@@ -60,7 +81,6 @@ class ConfigManager:
         self.device_id = uuid.uuid4().hex
         self.device_name = socket.gethostname() or f"Dispozitiv-{os_name}"
         self.shared_items = []
-        # devices: dev_id -> {id, name, os, ip, port, last_seen, folder_perms: {item_id: {read, transfer, write}}}
         self.devices = {}
         self.load()
 
@@ -262,17 +282,6 @@ class ConfigManager:
         return result
 
 
-def unique_path(folder, filename):
-    safe = clean_filename(filename)
-    base, ext = os.path.splitext(safe)
-    candidate = safe
-    n = 1
-    while os.path.exists(os.path.join(folder, candidate)):
-        candidate = f"{base}_{n}{ext}"
-        n += 1
-    return os.path.join(folder, candidate)
-
-
 def create_api_app(cfg: ConfigManager):
     """Server API pur JSON + streaming binar (FARA HTML)."""
     app = Flask(__name__)
@@ -289,16 +298,40 @@ def create_api_app(cfg: ConfigManager):
 
     def check_perm(dev_id, item_id, perm_key):
         if not dev_id:
-            abort(401, description="Lipseste identificatorul dispozitivului.")
+            abort(401, description="Lipsește identificatorul dispozitivului.")
         perms = cfg.get_folder_permissions(dev_id, item_id)
         if not perms.get(perm_key, False):
             abort(403, description=f"Nu ai permisiunea de {perm_key} pentru acest dosar.")
 
+    def _resolve_target(item_id, sub="", require_exists=True, require_dir=False, forbid_root=False):
+        item = cfg.get_share(item_id)
+        if not item or not os.path.exists(item["path"]):
+            abort(404, description="Dosarul sau fișierul nu a fost găsit.")
+        base = os.path.abspath(item["path"])
+        sub_clean = (sub or "").strip("/\\")
+        if forbid_root and not sub_clean:
+            abort(403, description="Operațiunea nu este permisă pe dosarul rădăcină.")
+        if os.path.isfile(base):
+            if sub_clean or require_dir:
+                abort(403, description="Acces interzis.")
+            return item, base, base
+        target = os.path.abspath(os.path.join(base, sub_clean)) if sub_clean else base
+        if not _is_within(base, target):
+            abort(403, description="Acces interzis.")
+        if require_exists and not os.path.exists(target):
+            abort(404, description="Elementul nu există.")
+        if require_dir and not os.path.isdir(target):
+            abort(400, description="Ținta nu este un dosar.")
+        return item, base, target
+
+    @app.errorhandler(400)
     @app.errorhandler(401)
     @app.errorhandler(403)
     @app.errorhandler(404)
+    @app.errorhandler(409)
+    @app.errorhandler(500)
     def handle_err(e):
-        return jsonify({"error": e.description}), e.code
+        return jsonify({"error": getattr(e, "description", str(e))}), getattr(e, "code", 500)
 
     @app.route("/api/ping")
     def ping():
@@ -320,10 +353,9 @@ def create_api_app(cfg: ConfigManager):
 
     @app.route("/api/folders")
     def api_folders():
-        """Returneaza TOATE dosarele de pe dispozitiv si permisiunile apelantului pe fiecare."""
         dev_id = get_caller()
         if not dev_id:
-            abort(401, description="Lipseste identificatorul dispozitivului.")
+            abort(401, description="Lipsește identificatorul dispozitivului.")
         shares = cfg.list_shares(include_received=True)
         out = []
         for s in shares:
@@ -338,7 +370,6 @@ def create_api_app(cfg: ConfigManager):
                 "perms": perms,
                 "has_access": has_any,
             })
-        # Dosarele la care ai acces apar primele
         out.sort(key=lambda x: (not x["has_access"], x["name"].lower()))
         return jsonify({"items": out})
 
@@ -346,14 +377,8 @@ def create_api_app(cfg: ConfigManager):
     def api_browse(item_id):
         dev_id = get_caller()
         check_perm(dev_id, item_id, "read")
-        item = cfg.get_share(item_id)
-        if not item or not os.path.isdir(item["path"]):
-            abort(404, description="Dosarul nu a fost găsit.")
         sub = request.args.get("sub", "").strip("/\\")
-        base = os.path.abspath(item["path"])
-        target = os.path.abspath(os.path.join(base, sub))
-        if not target.startswith(base) or not os.path.isdir(target):
-            abort(403, description="Acces interzis.")
+        item, base, target = _resolve_target(item_id, sub, require_exists=True, require_dir=True)
 
         entries = []
         try:
@@ -367,7 +392,10 @@ def create_api_app(cfg: ConfigManager):
             if os.path.isdir(full):
                 entries.append({"name": name, "rel": rel, "is_dir": True, "size": "Dosar", "bytes": 0})
             elif os.path.isfile(full):
-                sz = os.path.getsize(full)
+                try:
+                    sz = os.path.getsize(full)
+                except Exception:
+                    sz = 0
                 entries.append({
                     "name": name,
                     "rel": rel,
@@ -384,28 +412,14 @@ def create_api_app(cfg: ConfigManager):
             "entries": entries,
         })
 
-    def _resolve_file(item_id):
-        item = cfg.get_share(item_id)
-        if not item or not os.path.exists(item["path"]):
-            abort(404, description="Fișierul nu a fost găsit.")
-        sub = request.args.get("sub", "").strip("/\\")
-        base = os.path.abspath(item["path"])
-        if os.path.isfile(base):
-            return item, base
-        if sub:
-            target = os.path.abspath(os.path.join(base, sub))
-            if not target.startswith(base) or not os.path.exists(target):
-                abort(403, description="Acces interzis.")
-            return item, target
-        return item, base
-
     @app.route("/api/stream/<item_id>")
     def api_stream(item_id):
         dev_id = get_caller()
         check_perm(dev_id, item_id, "read")
-        _item, target = _resolve_file(item_id)
+        sub = request.args.get("sub", "")
+        _item, _base, target = _resolve_target(item_id, sub, require_exists=True)
         if not os.path.isfile(target):
-            abort(400)
+            abort(400, description="Nu este un fișier.")
         mime = mimetypes.guess_type(target)[0] or "application/octet-stream"
         return send_file(target, mimetype=mime, as_attachment=False, conditional=True)
 
@@ -413,7 +427,8 @@ def create_api_app(cfg: ConfigManager):
     def api_download(item_id):
         dev_id = get_caller()
         check_perm(dev_id, item_id, "transfer")
-        item, target = _resolve_file(item_id)
+        sub = request.args.get("sub", "")
+        item, _base, target = _resolve_target(item_id, sub, require_exists=True)
         if os.path.isfile(target):
             return send_file(target, as_attachment=True, download_name=os.path.basename(target), conditional=True)
 
@@ -433,14 +448,7 @@ def create_api_app(cfg: ConfigManager):
         target_id = request.form.get("target_id", "").strip() or cfg.RECEIVED_ID
         check_perm(dev_id, target_id, "write")
         sub = request.form.get("sub", "").strip("/\\")
-
-        item = cfg.get_share(target_id)
-        if not item or not os.path.isdir(item["path"]):
-            abort(404, description="Dosarul destinație nu există.")
-        base = os.path.abspath(item["path"])
-        dest_dir = os.path.abspath(os.path.join(base, sub))
-        if not dest_dir.startswith(base) or not os.path.isdir(dest_dir):
-            abort(403, description="Acces interzis.")
+        _item, _base, dest_dir = _resolve_target(target_id, sub, require_exists=True, require_dir=True)
 
         if "file" in request.files:
             f = request.files["file"]
@@ -454,18 +462,93 @@ def create_api_app(cfg: ConfigManager):
     def api_delete(item_id):
         dev_id = get_caller()
         check_perm(dev_id, item_id, "write")
-        item = cfg.get_share(item_id)
-        if not item or not os.path.isdir(item["path"]):
-            abort(403, description="Nu se poate șterge.")
-        sub = request.args.get("sub", "").strip("/\\")
-        if not sub:
-            abort(403, description="Nu se poate șterge dosarul rădăcină.")
-        base = os.path.abspath(item["path"])
-        target = os.path.abspath(os.path.join(base, sub))
-        if not target.startswith(base) or not os.path.isfile(target):
-            abort(403, description="Fișier invalid.")
-        os.remove(target)
+        sub = request.args.get("sub", "")
+        _item, _base, target = _resolve_target(item_id, sub, require_exists=True, forbid_root=True)
+        try:
+            if os.path.isdir(target):
+                shutil.rmtree(target)
+            else:
+                os.remove(target)
+        except Exception as e:
+            abort(500, description=f"Nu s-a putut șterge: {e}")
         return jsonify({"status": "deleted"})
+
+    @app.route("/api/rename/<item_id>", methods=["POST"])
+    def api_rename(item_id):
+        dev_id = get_caller()
+        check_perm(dev_id, item_id, "write")
+        data = request.get_json(silent=True) or {}
+        sub = data.get("sub", "")
+        new_name = clean_filename(data.get("new_name", ""))
+        _item, base, target = _resolve_target(item_id, sub, require_exists=True, forbid_root=True)
+        parent = os.path.dirname(target)
+        new_path = os.path.abspath(os.path.join(parent, new_name))
+        if not _is_within(base, new_path):
+            abort(403, description="Nume invalid.")
+        if os.path.exists(new_path) and new_path != target:
+            abort(409, description="Există deja un element cu acest nume.")
+        try:
+            os.rename(target, new_path)
+        except Exception as e:
+            abort(500, description=f"Nu s-a putut redenumi: {e}")
+        return jsonify({"status": "renamed", "name": new_name})
+
+    @app.route("/api/mkdir/<item_id>", methods=["POST"])
+    def api_mkdir(item_id):
+        dev_id = get_caller()
+        check_perm(dev_id, item_id, "write")
+        data = request.get_json(silent=True) or {}
+        sub = data.get("sub", "")
+        name = clean_filename(data.get("name", ""))
+        _item, base, dest_dir = _resolve_target(item_id, sub, require_exists=True, require_dir=True)
+        new_dir = unique_path(dest_dir, name)
+        if not _is_within(base, new_dir):
+            abort(403, description="Nume invalid.")
+        try:
+            os.makedirs(new_dir, exist_ok=False)
+        except Exception as e:
+            abort(500, description=f"Nu s-a putut crea dosarul: {e}")
+        return jsonify({"status": "created", "name": os.path.basename(new_dir)})
+
+    def _copy_or_move(mode):
+        dev_id = get_caller()
+        data = request.get_json(silent=True) or {}
+        src_id = data.get("src_id", "")
+        src_sub = data.get("src_sub", "")
+        dst_id = data.get("dst_id", "")
+        dst_sub = data.get("dst_sub", "")
+
+        check_perm(dev_id, src_id, "read")
+        if mode == "move":
+            check_perm(dev_id, src_id, "write")
+        check_perm(dev_id, dst_id, "write")
+
+        _s_item, _s_base, src_path = _resolve_target(src_id, src_sub, require_exists=True, forbid_root=(mode == "move"))
+        _d_item, _d_base, dst_dir = _resolve_target(dst_id, dst_sub, require_exists=True, require_dir=True)
+
+        if os.path.isdir(src_path) and _is_within(src_path, dst_dir):
+            abort(400, description="Nu poți copia sau muta un dosar în interiorul lui însuși.")
+
+        dest_path = unique_path(dst_dir, os.path.basename(src_path))
+        try:
+            if mode == "copy":
+                if os.path.isdir(src_path):
+                    shutil.copytree(src_path, dest_path)
+                else:
+                    shutil.copy2(src_path, dest_path)
+            else:
+                shutil.move(src_path, dest_path)
+        except Exception as e:
+            abort(500, description=f"Operațiunea a eșuat: {e}")
+        return jsonify({"status": "ok", "name": os.path.basename(dest_path)})
+
+    @app.route("/api/copy", methods=["POST"])
+    def api_copy():
+        return _copy_or_move("copy")
+
+    @app.route("/api/move", methods=["POST"])
+    def api_move():
+        return _copy_or_move("move")
 
     return app
 
