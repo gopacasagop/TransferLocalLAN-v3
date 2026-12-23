@@ -8,6 +8,7 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,17 +17,36 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller kivy_deps.angle
       - name: Build EXE
+        env:
+          KIVY_GL_BACKEND: angle_sdl2
+          KIVY_NO_ARGS: "1"
+          KIVY_NO_FILELOG: "1"
+          KIVY_NO_CONSOLELOG: "0"
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "TransferLocalLAN" --hidden-import=flask --hidden-import=werkzeug main.py
+          pyinstaller --noconfirm --clean --onedir --noupx --windowed `
+            --name "TransferLocalLAN" `
+            --collect-all kivy `
+            --collect-all kivy_deps.sdl2 `
+            --collect-all kivy_deps.glew `
+            --collect-all kivy_deps.angle `
+            --collect-all flask `
+            --collect-all werkzeug `
+            --collect-all jinja2 `
+            main.py
+      - name: Zip Windows EXE folder
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\TransferLocalLAN\*" -DestinationPath "TransferLocalLAN-Windows.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: TransferLocalLAN-Windows-EXE
-          path: dist/TransferLocalLAN.exe
+          path: TransferLocalLAN-Windows.zip
 
   build-android:
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
