@@ -5,6 +5,7 @@ if sys.platform.startswith("win"):
     os.environ.setdefault("KIVY_GL_BACKEND", "angle_sdl2")
 
 import time
+import uuid
 import shutil
 import mimetypes
 import threading
@@ -36,7 +37,8 @@ from client import PeerClient
 
 API_PORT = 5000
 APP_TITLE = "Transfer Local LAN"
-APP_VERSION = "3.2"
+APP_VERSION = "3.3"
+LOCAL_DEV_ID = "__local__"
 AUTHOR_LINE = "Aplicație creată și dezvoltată de GOP Ovidiu"
 CONTACT_LINE = "Nr. Telefon/WhatsApp: +40 766 517 650"
 
@@ -592,6 +594,8 @@ class TransferLocalApp(App):
 
         self.selected_device_id = None
         self.selected_device = None
+        self.is_local_selected = False
+        self.local_path = None
         self.remote_client = None
         self.remote_folder = None  # None = lista dosare, altfel (item_id, sub, root_name, perms)
         self.selected_entry = None  # dict al elementului selectat in Explorer
@@ -738,7 +742,7 @@ class TransferLocalApp(App):
 
     def _on_keyboard(self, window, key, *args):
         if key == 27:  # Buton Back pe Android / Escape
-            if self.right_mode == "device" and self.remote_folder is not None:
+            if self.right_mode == "device" and (self.remote_folder is not None or (self.is_local_selected and self.local_path is not None)):
                 self._remote_back()
                 return True
             if self.compact and self.mobile_panel == "right":
@@ -928,12 +932,40 @@ class TransferLocalApp(App):
 
     def _render_devices(self):
         self.dev_grid.clear_widgets()
+
+        # 1. Intotdeauna afisam ACEST DISPOZITIV primul in lista
+        local_dev = {
+            "id": LOCAL_DEV_ID,
+            "name": f"{self.cfg.device_name} (Acest dispozitiv)",
+            "os": self.os_name,
+            "ip": "Local",
+            "online": True,
+        }
+        is_local_sel = (self.selected_device_id == LOCAL_DEV_ID and self.right_mode == "device")
+        l_row = ClickableRow(
+            bg_color=C_ROW_SEL if is_local_sel else C_PANEL,
+            border_color=C_PRIMARY if is_local_sel else C_BORDER,
+            radius=6, size_hint_y=None, height=dp(54),
+            padding=(dp(8), dp(4)), spacing=dp(6),
+        )
+        l_row.bind(on_release=lambda _, dev=local_dev: self.select_device(dev))
+        l_lbl = Label(
+            text=f"[color=#0067C0]■[/color] [b]{self.cfg.device_name}[/b]\n"
+                 f"[size=10.5sp][color=#0067C0]Acest dispozitiv • {self.os_name}[/color][/size]",
+            markup=True, halign="left", valign="middle", color=C_TEXT,
+            shorten=True, shorten_from="right",
+        )
+        l_lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+        l_row.add_widget(l_lbl)
+        self.dev_grid.add_widget(l_row)
+
+        # 2. Celelalte dispozitive din retea
         devices = self._get_all_devices_sorted()
         if not devices:
             empty = Label(
                 text="Niciun alt dispozitiv găsit.\nDeschide aplicația și pe celălalt aparat din Wi-Fi.",
-                color=C_MUTED, font_size=dp(12), halign="center", valign="middle",
-                size_hint_y=None, height=dp(80),
+                color=C_MUTED, font_size=dp(11.5), halign="center", valign="middle",
+                size_hint_y=None, height=dp(68),
             )
             empty.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(12), None)))
             self.dev_grid.add_widget(empty)
@@ -966,11 +998,17 @@ class TransferLocalApp(App):
         self.remote_folder = None
         self.selected_entry = None
         self.right_mode = "device"
+        self.is_local_selected = (dev["id"] == LOCAL_DEV_ID)
+        self.local_path = None
         self._update_top_btns()
         self._update_mobile_tab_label()
         self._render_devices()
         if self.compact:
             self.switch_mobile_panel("right")
+        if self.is_local_selected:
+            self.remote_client = None
+            self._load_remote_view()
+            return
         if not dev.get("online"):
             self._render_right_offline(dev)
             return
@@ -1031,6 +1069,16 @@ class TransferLocalApp(App):
         self.right_panel.add_widget(lbl)
 
     # ---------------- EXPLORER STIL WINDOWS ----------------
+    def _unique_local_path(self, folder, filename):
+        safe = clean_filename(filename)
+        base, ext = os.path.splitext(safe)
+        candidate = safe
+        n = 1
+        while os.path.exists(os.path.join(folder, candidate)):
+            candidate = f"{base}_{n}{ext}"
+            n += 1
+        return os.path.join(folder, candidate)
+
     def _load_remote_view(self):
         dev = self.selected_device
         self.right_panel.clear_widgets()
@@ -1039,7 +1087,8 @@ class TransferLocalApp(App):
         # Bara de navigare + adresa
         nav = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(5))
         btn_back = FlatButton(text="<- Înapoi", bg_color=C_BTN, size_hint_x=None, width=dp(78), font_size=dp(12))
-        btn_back.disabled = (self.remote_folder is None and not self.compact)
+        at_root = (self.local_path is None) if self.is_local_selected else (self.remote_folder is None)
+        btn_back.disabled = (at_root and not self.compact)
         btn_back.bind(on_release=self._remote_back)
         nav.add_widget(btn_back)
 
@@ -1048,8 +1097,9 @@ class TransferLocalApp(App):
         nav.add_widget(btn_ref)
 
         addr_box = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, padding=(dp(10), 0))
+        root_label = f"Acest dispozitiv  >  {self.cfg.device_name}" if self.is_local_selected else f"Rețea  >  {dev['name']}"
         self.addr_lbl = Label(
-            text=f"Rețea  >  {dev['name']}",
+            text=root_label,
             font_size=dp(12), color=C_TEXT, halign="left", valign="middle",
             shorten=True, shorten_from="left",
         )
@@ -1058,7 +1108,7 @@ class TransferLocalApp(App):
         nav.add_widget(addr_box)
         self.right_panel.add_widget(nav)
 
-        # Bara de unelte (doar cand suntem intr-un dosar)
+        # Bara de unelte
         tb_scroll = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=2)
         self.toolbar = GridLayout(rows=1, spacing=dp(5), size_hint=(None, 1))
         self.toolbar.bind(minimum_width=self.toolbar.setter("width"))
@@ -1082,6 +1132,13 @@ class TransferLocalApp(App):
         scroll.add_widget(self.remote_grid)
         self.right_panel.add_widget(scroll)
 
+        if self.is_local_selected:
+            if self.local_path is None:
+                self._render_local_roots()
+            else:
+                self._render_local_entries(self.local_path)
+            return
+
         self.remote_grid.add_widget(Label(text="Se încarcă...", color=C_MUTED, size_hint_y=None, height=dp(48)))
 
         def worker():
@@ -1101,11 +1158,18 @@ class TransferLocalApp(App):
 
     def _build_toolbar(self):
         self.toolbar.clear_widgets()
-        in_folder = self.remote_folder is not None
-        perms = self.remote_folder[3] if in_folder else {}
-        can_write = bool(perms.get("write"))
-        can_read = bool(perms.get("read"))
-        can_transfer = bool(perms.get("transfer"))
+        if self.is_local_selected:
+            in_folder = self.local_path is not None
+            can_write = in_folder
+            can_read = True
+            can_transfer = False
+        else:
+            in_folder = self.remote_folder is not None
+            perms = self.remote_folder[3] if in_folder else {}
+            can_write = bool(perms.get("write"))
+            can_read = bool(perms.get("read"))
+            can_transfer = bool(perms.get("transfer"))
+
         has_sel = self.selected_entry is not None
         sel_is_file = has_sel and not self.selected_entry.get("is_dir")
 
@@ -1116,11 +1180,13 @@ class TransferLocalApp(App):
             self.toolbar.add_widget(b)
 
         add_tb("+ Dosar nou", self.popup_mkdir, 94, in_folder and can_write, C_PRIMARY)
-        add_tb("↑ Fișiere", lambda: self._open_file_chooser(False, self._do_upload), 82, in_folder and can_write, C_OK)
-        add_tb("↑ Dosar", lambda: self._open_file_chooser(True, self._do_upload_folders), 76, in_folder and can_write, C_OK)
+        if not self.is_local_selected:
+            add_tb("↑ Fișiere", lambda: self._open_file_chooser(False, self._do_upload), 82, in_folder and can_write, C_OK)
+            add_tb("↑ Dosar", lambda: self._open_file_chooser(True, self._do_upload_folders), 76, in_folder and can_write, C_OK)
         add_tb("Deschide", self._act_open_selected, 80, has_sel and can_read)
         add_tb("Deschide cu...", self._act_open_with_selected, 106, sel_is_file and can_read)
-        add_tb("Descarcă", self._act_download_selected, 82, has_sel and can_transfer)
+        if not self.is_local_selected:
+            add_tb("Descarcă", self._act_download_selected, 82, has_sel and can_transfer)
         add_tb("Copiază", lambda: self._act_clipboard("copy"), 74, in_folder and has_sel and can_read)
         add_tb("Mută", lambda: self._act_clipboard("move"), 62, in_folder and has_sel and can_write)
 
@@ -1130,6 +1196,87 @@ class TransferLocalApp(App):
         add_tb(paste_lbl, self._act_paste, 88, in_folder and can_write and self.clipboard is not None, C_WARN if self.clipboard else C_BTN)
         add_tb("Redenumește", self.popup_rename_entry, 98, in_folder and has_sel and can_write)
         add_tb("Șterge", self.popup_delete_entry, 70, in_folder and has_sel and can_write, C_DANGER if (in_folder and has_sel and can_write) else C_BTN)
+
+    def _render_local_roots(self):
+        self.remote_grid.clear_widgets()
+        self.addr_lbl.text = f"Acest dispozitiv  >  {self.cfg.device_name}"
+        self._build_toolbar()
+        roots = list_storage_roots()
+        for title, rpath in roots:
+            row = ClickableRow(
+                bg_color=C_ROW, border_color=C_BORDER, radius=6,
+                size_hint_y=None, height=dp(50),
+                padding=(dp(10), dp(4)), spacing=dp(8),
+            )
+            lbl = Label(
+                text=f"[color=#0067C0][b][UNITATE][/b][/color]  [b]{title}[/b]\n"
+                     f"[size=10.5sp][color=#616E80]{rpath}[/color][/size]",
+                markup=True, halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
+            )
+            lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+            row.add_widget(lbl)
+            row.bind(on_release=lambda _, p=rpath: self._enter_local_folder(p))
+            self.remote_grid.add_widget(row)
+
+    def _enter_local_folder(self, path):
+        self.local_path = path
+        self._load_remote_view()
+
+    def _render_local_entries(self, path):
+        self.remote_grid.clear_widgets()
+        self.addr_lbl.text = path
+        self._build_toolbar()
+        try:
+            names = os.listdir(path)
+        except Exception as e:
+            self._show_remote_error(f"Nu se poate citi dosarul: {e}")
+            return
+
+        entries = []
+        for name in names:
+            full = os.path.join(path, name)
+            try:
+                is_dir = os.path.isdir(full)
+                if is_dir:
+                    entries.append({"name": name, "rel": full, "is_dir": True, "size": "Dosar", "bytes": 0})
+                elif os.path.isfile(full):
+                    sz = os.path.getsize(full)
+                    entries.append({"name": name, "rel": full, "is_dir": False, "size": format_size(sz), "bytes": sz})
+            except Exception:
+                continue
+        entries.sort(key=lambda e: (not e["is_dir"], e["name"].lower()))
+        self.current_entries = entries
+
+        if not entries:
+            self.remote_grid.add_widget(Label(text="Acest dosar este gol.", color=C_MUTED, size_hint_y=None, height=dp(56)))
+            return
+
+        self._row_widgets = {}
+        for e in entries:
+            is_sel = self.selected_entry is not None and self.selected_entry["rel"] == e["rel"]
+            row = ClickableRow(
+                bg_color=C_ROW_SEL if is_sel else C_ROW,
+                border_color=C_PRIMARY if is_sel else C_BORDER,
+                radius=5, size_hint_y=None, height=dp(44),
+                padding=(dp(10), dp(2)), spacing=dp(8),
+            )
+            tag = "[color=#C7730A][b][DOSAR][/b][/color]" if e["is_dir"] else "[color=#0067C0][FIȘIER][/color]"
+            lbl = Label(
+                text=f"{tag}  {e['name']}",
+                markup=True, font_size=dp(12.5), halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
+            )
+            lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+            row.add_widget(lbl)
+
+            sz = Label(text=e["size"], font_size=dp(11.5), color=C_MUTED, size_hint_x=None, width=dp(96), halign="right", valign="middle")
+            sz.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+            row.add_widget(sz)
+
+            row.bind(on_release=lambda _, ent=e: self._on_entry_tap(ent))
+            self._row_widgets[e["rel"]] = row
+            self.remote_grid.add_widget(row)
 
     def _show_remote_error(self, msg):
         self.remote_grid.clear_widgets()
@@ -1191,6 +1338,21 @@ class TransferLocalApp(App):
         self._load_remote_view()
 
     def _remote_back(self, *_):
+        if self.is_local_selected:
+            if self.local_path is None:
+                if self.compact:
+                    self.switch_mobile_panel("devices")
+                return
+            parent = os.path.dirname(self.local_path.rstrip(os.sep + "/"))
+            if sys.platform.startswith("win") and len(parent) == 2 and parent[1] == ":":
+                parent = parent + os.sep
+            if not parent or os.path.abspath(parent) == os.path.abspath(self.local_path):
+                self.local_path = None
+            else:
+                self.local_path = parent
+            self._load_remote_view()
+            return
+
         if self.remote_folder is None:
             if self.compact:
                 self.switch_mobile_panel("devices")
@@ -1216,6 +1378,9 @@ class TransferLocalApp(App):
             path_txt += "  >  " + sub.replace("/", "  >  ")
         self.addr_lbl.text = path_txt
         self._build_toolbar()
+
+        if not perms.get("write"):
+            self.set_idle_status("Doar citire — bifează 'Scriere' în Permisiuni pe celălalt dispozitiv pentru a lipi/șterge/muta.")
 
         if not self.current_entries:
             self.remote_grid.add_widget(Label(text="Acest dosar este gol.", color=C_MUTED, size_hint_y=None, height=dp(56)))
@@ -1262,24 +1427,37 @@ class TransferLocalApp(App):
 
     # ---------------- ACTIUNI TOOLBAR ----------------
     def _act_open_selected(self):
-        if not self.selected_entry or not self.remote_folder:
+        if not self.selected_entry:
+            return
+        e = self.selected_entry
+        if self.is_local_selected:
+            if e["is_dir"]:
+                self._enter_local_folder(e["rel"])
+            else:
+                open_local_file_natively(e["rel"], open_with=False)
+            return
+        if not self.remote_folder:
             return
         iid, _sub, rn, perms = self.remote_folder
-        e = self.selected_entry
         if e["is_dir"]:
             self._enter_folder(iid, e["rel"], rn, perms)
         else:
             self._do_run(iid, e["rel"], e["name"], open_with=False)
 
     def _act_open_with_selected(self):
-        if not self.selected_entry or not self.remote_folder or self.selected_entry["is_dir"]:
+        if not self.selected_entry or self.selected_entry["is_dir"]:
+            return
+        e = self.selected_entry
+        if self.is_local_selected:
+            open_local_file_natively(e["rel"], open_with=True)
+            return
+        if not self.remote_folder:
             return
         iid = self.remote_folder[0]
-        e = self.selected_entry
         self._do_run(iid, e["rel"], e["name"], open_with=True)
 
     def _act_download_selected(self):
-        if not self.selected_entry or not self.remote_folder:
+        if self.is_local_selected or not self.selected_entry or not self.remote_folder:
             return
         iid = self.remote_folder[0]
         e = self.selected_entry
@@ -1287,41 +1465,183 @@ class TransferLocalApp(App):
         self._do_download(iid, e["rel"], fn)
 
     def _act_clipboard(self, mode):
-        if not self.selected_entry or not self.remote_folder:
+        if not self.selected_entry:
             return
-        self.clipboard = {
-            "mode": mode,
-            "dev_id": self.selected_device_id,
-            "item_id": self.remote_folder[0],
-            "sub": self.selected_entry["rel"],
-            "name": self.selected_entry["name"],
-        }
+        e = self.selected_entry
+        if self.is_local_selected:
+            if not self.local_path:
+                return
+            self.clipboard = {
+                "mode": mode,
+                "is_local": True,
+                "dev_id": LOCAL_DEV_ID,
+                "local_path": e["rel"],
+                "name": e["name"],
+                "is_dir": e["is_dir"],
+            }
+        else:
+            if not self.remote_folder:
+                return
+            self.clipboard = {
+                "mode": mode,
+                "is_local": False,
+                "dev_id": self.selected_device_id,
+                "dev_ip": self.selected_device["ip"],
+                "dev_port": self.selected_device.get("port", API_PORT),
+                "item_id": self.remote_folder[0],
+                "sub": e["rel"],
+                "name": e["name"],
+                "is_dir": e["is_dir"],
+            }
         verb = "copiat" if mode == "copy" else "pregătit pentru mutare"
-        self.set_idle_status(f"Element {verb}: {self.selected_entry['name']}")
+        self.set_idle_status(f"Element {verb}: {e['name']} — mergi la destinație și apasă Lipește.")
         self._build_toolbar()
 
+    def _upload_local_path_to_remote(self, client, local_path, dst_id, dst_sub):
+        if os.path.isfile(local_path):
+            fn = os.path.basename(local_path)
+            client.upload_file(
+                local_path, dst_id, sub=dst_sub,
+                on_progress=lambda d, t, s, f=fn: self.update_transfer(f"Trimitere: {f}", d, t, s, C_OK),
+            )
+            return
+        folder_name = clean_filename(os.path.basename(local_path.rstrip(os.sep + "/")))
+        target_root_sub = f"{dst_sub}/{folder_name}".strip("/")
+        try:
+            client.create_folder(dst_id, dst_sub, folder_name)
+        except Exception:
+            pass
+        for cur_dir, subdirs, files in os.walk(local_path):
+            rel = os.path.relpath(cur_dir, local_path).replace("\\", "/")
+            cur_sub = target_root_sub if rel == "." else f"{target_root_sub}/{rel}".strip("/")
+            for sd in subdirs:
+                try:
+                    client.create_folder(dst_id, cur_sub, sd)
+                except Exception:
+                    pass
+            for fn in files:
+                fp = os.path.join(cur_dir, fn)
+                client.upload_file(
+                    fp, dst_id, sub=cur_sub,
+                    on_progress=lambda d, t, s, f=fn: self.update_transfer(f"Trimitere: {f}", d, t, s, C_OK),
+                )
+
+    def _download_remote_to_local(self, client, item_id, sub, name, is_dir, dest_dir):
+        if not is_dir:
+            dest_file = self._unique_local_path(dest_dir, name)
+            client.download_file(
+                item_id, dest_file, sub=sub, endpoint="stream",
+                on_progress=lambda d, t, s, f=name: self.update_transfer(f"Copiere: {f}", d, t, s, C_PRIMARY),
+            )
+            return
+        target_dir = self._unique_local_path(dest_dir, name)
+        os.makedirs(target_dir, exist_ok=True)
+        stack = [(sub, target_dir)]
+        while stack:
+            cur_sub, cur_local = stack.pop()
+            data = client.browse(item_id, cur_sub)
+            for ent in data.get("entries", []):
+                if ent["is_dir"]:
+                    new_local = os.path.join(cur_local, clean_filename(ent["name"]))
+                    os.makedirs(new_local, exist_ok=True)
+                    stack.append((ent["rel"], new_local))
+                else:
+                    dest_file = os.path.join(cur_local, clean_filename(ent["name"]))
+                    client.download_file(
+                        item_id, dest_file, sub=ent["rel"], endpoint="stream",
+                        on_progress=lambda d, t, s, f=ent["name"]: self.update_transfer(f"Copiere: {f}", d, t, s, C_PRIMARY),
+                    )
+
     def _act_paste(self):
-        if not self.clipboard or not self.remote_folder:
+        if not self.clipboard:
             return
-        cb = self.clipboard
-        if cb["dev_id"] != self.selected_device_id:
-            self.set_idle_status("Copierea/mutarea directă funcționează pe același dispozitiv. Folosește Descarcă / Trimite între dispozitive.")
-            return
-        dst_id, dst_sub, _rn, _p = self.remote_folder
+        cb = dict(self.clipboard)
+        is_move = (cb["mode"] == "move")
+
+        if self.is_local_selected:
+            if not self.local_path:
+                return
+            dst_local = self.local_path
+            dst_remote = None
+        else:
+            if not self.remote_folder:
+                return
+            dst_local = None
+            dst_remote = (self.remote_client, self.remote_folder[0], self.remote_folder[1], self.selected_device_id)
 
         def worker():
             try:
-                if cb["mode"] == "copy":
-                    self.remote_client.copy_item(cb["item_id"], cb["sub"], dst_id, dst_sub)
-                    msg = f"Copiat: {cb['name']}"
+                # 1. Local -> Local
+                if cb["is_local"] and dst_local is not None:
+                    src_p = cb["local_path"]
+                    dest_p = self._unique_local_path(dst_local, cb["name"])
+                    if is_move:
+                        shutil.move(src_p, dest_p)
+                    elif os.path.isdir(src_p):
+                        shutil.copytree(src_p, dest_p)
+                    else:
+                        shutil.copy2(src_p, dest_p)
+
+                # 2. Local -> Remote
+                elif cb["is_local"] and dst_remote is not None:
+                    dst_client, dst_id, dst_sub, _ = dst_remote
+                    src_p = cb["local_path"]
+                    self._upload_local_path_to_remote(dst_client, src_p, dst_id, dst_sub)
+                    if is_move:
+                        if os.path.isdir(src_p):
+                            shutil.rmtree(src_p)
+                        else:
+                            os.remove(src_p)
+
+                # 3. Remote -> Local
+                elif (not cb["is_local"]) and dst_local is not None:
+                    src_client = PeerClient(
+                        cb["dev_ip"], cb["dev_port"],
+                        self.cfg.device_id, self.cfg.device_name, self.os_name, API_PORT,
+                    )
+                    self._download_remote_to_local(
+                        src_client, cb["item_id"], cb["sub"], cb["name"], cb["is_dir"], dst_local
+                    )
+                    if is_move:
+                        src_client.delete_file(cb["item_id"], cb["sub"])
+
+                # 4. Remote -> Remote (acelasi dispozitiv)
+                elif (not cb["is_local"]) and dst_remote is not None and cb["dev_id"] == dst_remote[3]:
+                    dst_client, dst_id, dst_sub, _ = dst_remote
+                    if is_move:
+                        dst_client.move_item(cb["item_id"], cb["sub"], dst_id, dst_sub)
+                    else:
+                        dst_client.copy_item(cb["item_id"], cb["sub"], dst_id, dst_sub)
+
+                # 5. Remote A -> Remote B (prin cache temporar)
                 else:
-                    self.remote_client.move_item(cb["item_id"], cb["sub"], dst_id, dst_sub)
+                    dst_client, dst_id, dst_sub, _ = dst_remote
+                    src_client = PeerClient(
+                        cb["dev_ip"], cb["dev_port"],
+                        self.cfg.device_id, self.cfg.device_name, self.os_name, API_PORT,
+                    )
+                    tmp_dir = os.path.join(self.cfg.cache_dir, f"xfer_{uuid.uuid4().hex[:8]}")
+                    os.makedirs(tmp_dir, exist_ok=True)
+                    try:
+                        self._download_remote_to_local(
+                            src_client, cb["item_id"], cb["sub"], cb["name"], cb["is_dir"], tmp_dir
+                        )
+                        for entry_name in os.listdir(tmp_dir):
+                            self._upload_local_path_to_remote(
+                                dst_client, os.path.join(tmp_dir, entry_name), dst_id, dst_sub
+                            )
+                    finally:
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
+                    if is_move:
+                        src_client.delete_file(cb["item_id"], cb["sub"])
+
+                if is_move:
                     self.clipboard = None
-                    msg = f"Mutat: {cb['name']}"
+                msg = f"{'Mutat' if is_move else 'Copiat'} cu succes: {cb['name']}"
                 self.set_idle_status(msg)
                 Clock.schedule_once(lambda *_: self._load_remote_view())
             except Exception as e:
-                self.set_idle_status(str(e))
+                self.set_idle_status(f"Eroare: {e}")
 
         self.set_idle_status(f"Se procesează {cb['name']}...")
         threading.Thread(target=worker, daemon=True).start()
@@ -1609,9 +1929,17 @@ class TransferLocalApp(App):
         pop.open()
 
     def popup_mkdir(self, *_):
-        if not self.remote_folder:
-            return
-        iid, sub, _rn, _p = self.remote_folder
+        if self.is_local_selected:
+            if not self.local_path:
+                return
+            target_local = self.local_path
+            target_remote = None
+        else:
+            if not self.remote_folder:
+                return
+            target_local = None
+            target_remote = (self.remote_folder[0], self.remote_folder[1])
+
         box = BoxLayout(orientation="vertical", spacing=dp(10))
         ti = TextInput(text="Dosar nou", multiline=False, font_size=dp(14), size_hint_y=None, height=dp(38))
         box.add_widget(ti)
@@ -1627,7 +1955,11 @@ class TransferLocalApp(App):
 
             def worker():
                 try:
-                    self.remote_client.create_folder(iid, sub, name)
+                    if target_local is not None:
+                        os.makedirs(self._unique_local_path(target_local, name), exist_ok=False)
+                    else:
+                        iid, sub = target_remote
+                        self.remote_client.create_folder(iid, sub, name)
                     self.set_idle_status(f"Dosar creat: {name}")
                     Clock.schedule_once(lambda *_: self._load_remote_view())
                 except Exception as e:
@@ -1639,10 +1971,16 @@ class TransferLocalApp(App):
         pop.open()
 
     def popup_rename_entry(self, *_):
-        if not self.selected_entry or not self.remote_folder:
+        if not self.selected_entry:
             return
-        iid = self.remote_folder[0]
         ent = self.selected_entry
+        is_loc = self.is_local_selected
+        if is_loc and not self.local_path:
+            return
+        if (not is_loc) and not self.remote_folder:
+            return
+        iid = None if is_loc else self.remote_folder[0]
+
         box = BoxLayout(orientation="vertical", spacing=dp(10))
         ti = TextInput(text=ent["name"], multiline=False, font_size=dp(14), size_hint_y=None, height=dp(38))
         box.add_widget(ti)
@@ -1651,14 +1989,18 @@ class TransferLocalApp(App):
         pop = make_light_popup("Redenumire", box, size=(min(Window.width * 0.92, dp(350)), dp(165)))
 
         def save(*_):
-            new_name = ti.text.strip()
+            new_name = clean_filename(ti.text.strip())
             pop.dismiss()
             if not new_name or new_name == ent["name"]:
                 return
 
             def worker():
                 try:
-                    self.remote_client.rename_item(iid, ent["rel"], new_name)
+                    if is_loc:
+                        parent = os.path.dirname(ent["rel"])
+                        os.rename(ent["rel"], os.path.join(parent, new_name))
+                    else:
+                        self.remote_client.rename_item(iid, ent["rel"], new_name)
                     self.set_idle_status(f"Redenumit în: {new_name}")
                     Clock.schedule_once(lambda *_: self._load_remote_view())
                 except Exception as e:
@@ -1670,10 +2012,16 @@ class TransferLocalApp(App):
         pop.open()
 
     def popup_delete_entry(self, *_):
-        if not self.selected_entry or not self.remote_folder:
+        if not self.selected_entry:
             return
-        iid = self.remote_folder[0]
         ent = self.selected_entry
+        is_loc = self.is_local_selected
+        if is_loc and not self.local_path:
+            return
+        if (not is_loc) and not self.remote_folder:
+            return
+        iid = None if is_loc else self.remote_folder[0]
+
         box = BoxLayout(orientation="vertical", spacing=dp(10))
         kind = "dosarul" if ent["is_dir"] else "fișierul"
         lbl = Label(text=f"Sigur vrei să ștergi definitiv {kind}:\n[b]{ent['name']}[/b]?", markup=True, halign="center", color=C_TEXT)
@@ -1693,7 +2041,13 @@ class TransferLocalApp(App):
 
             def worker():
                 try:
-                    self.remote_client.delete_file(iid, ent["rel"])
+                    if is_loc:
+                        if ent["is_dir"]:
+                            shutil.rmtree(ent["rel"])
+                        else:
+                            os.remove(ent["rel"])
+                    else:
+                        self.remote_client.delete_file(iid, ent["rel"])
                     self.set_idle_status(f"Șters: {ent['name']}")
                     Clock.schedule_once(lambda *_: self._load_remote_view())
                 except Exception as e:
