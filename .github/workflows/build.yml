@@ -27,17 +27,29 @@ jobs:
           KIVY_NO_CONSOLELOG: "0"
         run: |
           import os, subprocess, sys
+          import kivy
           from kivy_deps import sdl2, glew, angle
 
+          kivy_data = os.path.join(os.path.dirname(kivy.__file__), "data")
           bins = sdl2.dep_bins + glew.dep_bins + angle.dep_bins
+
           args = [
               sys.executable, "-m", "PyInstaller",
               "--noconfirm", "--clean", "--onedir", "--noupx", "--windowed",
               "--name", "TransferLocalLAN",
-              "--collect-all", "kivy",
-              "--collect-all", "flask",
-              "--collect-all", "werkzeug",
-              "--collect-all", "jinja2",
+              "--add-data", f"{kivy_data};kivy/data",
+              "--hidden-import", "kivy.core.window.window_sdl2",
+              "--hidden-import", "kivy.core.text.text_sdl2",
+              "--hidden-import", "kivy.core.image.img_sdl2",
+              "--hidden-import", "kivy.core.clipboard.clipboard_sdl2",
+              "--hidden-import", "kivy.graphics.cgl_backend.cgl_angle",
+              "--hidden-import", "flask",
+              "--hidden-import", "werkzeug",
+              "--hidden-import", "jinja2",
+              "--hidden-import", "markupsafe",
+              "--hidden-import", "itsdangerous",
+              "--hidden-import", "click",
+              "--hidden-import", "blinker",
           ]
           for b in bins:
               if os.path.isdir(b):
