@@ -331,6 +331,120 @@ def default_browse_path():
     return os.path.expanduser("~")
 
 
+
+def list_storage_roots():
+    roots = []
+    if sys.platform.startswith("win"):
+        import string
+        try:
+            import ctypes
+            bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+            for i, letter in enumerate(string.ascii_uppercase):
+                if bitmask & (1 << i):
+                    drive = letter + ":" + os.sep
+                    label_buf = ctypes.create_unicode_buffer(256)
+                    try:
+                        ctypes.windll.kernel32.GetVolumeInformationW(
+                            drive, label_buf, 256, None, None, None, None, 0
+                        )
+                    except Exception:
+                        pass
+                    vol = label_buf.value.strip()
+                    title = f"{letter}: ({vol})" if vol else f"{letter}:\\"
+                    roots.append((title, drive))
+        except Exception:
+            for letter in string.ascii_uppercase:
+                drive = letter + ":" + os.sep
+                if os.path.isdir(drive):
+                    roots.append((drive, drive))
+        home = os.path.expanduser("~")
+        for name, sub in [("Desktop", "Desktop"), ("Descărcări", "Downloads"), ("Documente", "Documents"), ("Muzică", "Music")]:
+            p = os.path.join(home, sub)
+            if os.path.isdir(p):
+                roots.append((name, p))
+    elif kivy_platform == "android":
+        seen_paths = set()
+        shortcuts = [
+            ("Intern", "/storage/emulated/0"),
+            ("Descărcări", "/storage/emulated/0/Download"),
+            ("Documente", "/storage/emulated/0/Documents"),
+            ("Imagini", "/storage/emulated/0/Pictures"),
+            ("Muzică", "/storage/emulated/0/Music"),
+            ("Filme", "/storage/emulated/0/Movies"),
+            ("DCIM", "/storage/emulated/0/DCIM"),
+        ]
+        for name, p in shortcuts:
+            if os.path.isdir(p):
+                roots.append((name, p))
+                seen_paths.add(os.path.realpath(p))
+
+        # Detectare card SD / stick USB cu numele real prin Android StorageManager
+        try:
+            from jnius import autoclass
+            Context = autoclass("android.content.Context")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            activity = PythonActivity.mActivity
+            sm = activity.getSystemService(Context.STORAGE_SERVICE)
+            volumes = sm.getStorageVolumes()
+            for i in range(volumes.size()):
+                vol = volumes.get(i)
+                try:
+                    if vol.isPrimary():
+                        continue
+                except Exception:
+                    pass
+                vol_path = None
+                try:
+                    f_dir = vol.getDirectory()
+                    if f_dir is not None:
+                        vol_path = f_dir.getAbsolutePath()
+                except Exception:
+                    pass
+                if not vol_path:
+                    try:
+                        uuid_str = vol.getUuid()
+                        if uuid_str:
+                            cand = os.path.join("/storage", str(uuid_str))
+                            if os.path.isdir(cand):
+                                vol_path = cand
+                    except Exception:
+                        pass
+                if not vol_path or not os.path.isdir(vol_path):
+                    continue
+                rp = os.path.realpath(vol_path)
+                if rp in seen_paths:
+                    continue
+                desc = ""
+                try:
+                    d = vol.getDescription(activity)
+                    if d:
+                        desc = str(d).strip()
+                except Exception:
+                    pass
+                label = desc if desc else f"Card/USB ({os.path.basename(vol_path)})"
+                roots.append((label, vol_path))
+                seen_paths.add(rp)
+        except Exception:
+            pass
+
+        # Fallback: scanare directa /storage pentru volume nedetectate mai sus
+        try:
+            for entry in os.listdir("/storage"):
+                if entry not in ("emulated", "self"):
+                    p = os.path.join("/storage", entry)
+                    if os.path.isdir(p):
+                        rp = os.path.realpath(p)
+                        if rp not in seen_paths:
+                            roots.append((f"Card/USB ({entry})", p))
+                            seen_paths.add(rp)
+        except Exception:
+            pass
+    else:
+        roots.append(("Acasă", os.path.expanduser("~")))
+        roots.append(("/", "/"))
+    return roots
+
+
 def open_local_file_natively(filepath, open_with=False):
     if kivy_platform == "android":
         try:
@@ -1498,11 +1612,66 @@ class TransferLocalApp(App):
         bd.bind(on_release=confirm)
         pop.open()
 
+    def _set_chooser_path(self, chooser, path_ti, new_path):
+        try:
+            chooser.selection = []
+            chooser.path = new_path
+            path_ti.text = chooser.path
+        except Exception:
+            pass
+
     def _open_file_chooser(self, dirselect, on_done):
-        box = BoxLayout(orientation="vertical", spacing=dp(8))
+        box = BoxLayout(orientation="vertical", spacing=dp(6))
         chooser = FileChooserListView(
             path=default_browse_path(), dirselect=dirselect, multiselect=not dirselect
         )
+
+        # Bara cu unitati de stocare (C:, D:, USB) si scurtaturi
+        roots = list_storage_roots()
+        if roots:
+            r_scroll = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(36), bar_width=2)
+            r_bar = GridLayout(rows=1, spacing=dp(5), size_hint=(None, 1))
+            r_bar.bind(minimum_width=r_bar.setter("width"))
+            for title, rpath in roots:
+                w = max(dp(72), dp(len(title) * 7.5 + 22))
+                rb = FlatButton(text=title, bg_color=C_BTN, size_hint_x=None, width=w, font_size=dp(11.5), bold=True)
+                rb.bind(on_release=lambda _, p=rpath: self._set_chooser_path(chooser, path_ti, p))
+                r_bar.add_widget(rb)
+            r_scroll.add_widget(r_bar)
+            box.add_widget(r_scroll)
+
+        # Bara de adresa editabila + buton Sus
+        p_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(5))
+        btn_up = FlatButton(text="↑ Sus", bg_color=C_BTN, size_hint_x=None, width=dp(64), font_size=dp(11.5))
+        path_ti = TextInput(text=chooser.path, multiline=False, font_size=dp(12.5))
+        btn_go = FlatButton(text="Mergi", bg_color=C_PRIMARY, size_hint_x=None, width=dp(62), font_size=dp(11.5), bold=True)
+
+        def go_up(*_):
+            parent = os.path.dirname(chooser.path.rstrip(os.sep + "/"))
+            if sys.platform.startswith("win") and len(parent) == 2 and parent[1] == ":":
+                parent = parent + os.sep
+            if parent and os.path.isdir(parent):
+                self._set_chooser_path(chooser, path_ti, parent)
+
+        def go_typed(*_):
+            target = path_ti.text.strip()
+            if sys.platform.startswith("win") and len(target) == 2 and target[1] == ":":
+                target = target + os.sep
+            if os.path.isdir(target):
+                self._set_chooser_path(chooser, path_ti, target)
+            else:
+                path_ti.text = chooser.path
+
+        btn_up.bind(on_release=go_up)
+        btn_go.bind(on_release=go_typed)
+        path_ti.bind(on_text_validate=go_typed)
+        chooser.bind(path=lambda _i, v: setattr(path_ti, "text", v))
+
+        p_row.add_widget(btn_up)
+        p_row.add_widget(path_ti)
+        p_row.add_widget(btn_go)
+        box.add_widget(p_row)
+
         # FileChooser are text deschis in Kivy implicit, il punem pe fundal inchis discret ca sa fie lizibil
         fc_wrap = RoundedBox(bg_color=(0.14, 0.16, 0.20, 1), radius=6, padding=dp(4))
         fc_wrap.add_widget(chooser)
