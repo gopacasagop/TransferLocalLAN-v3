@@ -5,7 +5,7 @@ package.domain = org.localnet
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 3.0
-requirements = python3,kivy==2.3.0,flask==3.0.3,werkzeug==3.0.4,jinja2,markupsafe,itsdangerous,click,blinker
+requirements = python3==3.11.5,hostpython3==3.11.5,kivy==2.3.0,flask==3.0.3,werkzeug==3.0.4,jinja2,markupsafe,itsdangerous,click,blinker
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,ACCESS_NETWORK_STATE,ACCESS_WIFI_STATE,CHANGE_WIFI_MULTICAST_STATE,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO
