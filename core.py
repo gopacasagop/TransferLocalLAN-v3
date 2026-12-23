@@ -125,6 +125,11 @@ class ConfigManager:
         now = time.time()
         with self.lock:
             if dev_id not in self.devices:
+                default_fp = {
+                    self.RECEIVED_ID: {"read": True, "transfer": True, "write": True}
+                }
+                for item in self.shared_items:
+                    default_fp[item["id"]] = {"read": True, "transfer": True, "write": True}
                 self.devices[dev_id] = {
                     "id": dev_id,
                     "name": name or "Dispozitiv nou",
@@ -132,7 +137,7 @@ class ConfigManager:
                     "ip": ip or "",
                     "port": int(port or 5000),
                     "last_seen": now,
-                    "folder_perms": {},
+                    "folder_perms": default_fp,
                 }
                 changed = True
             else:
@@ -162,7 +167,7 @@ class ConfigManager:
             if not d:
                 return
             fp = d.setdefault("folder_perms", {})
-            entry = fp.setdefault(item_id, {"read": False, "transfer": False, "write": False})
+            entry = fp.setdefault(item_id, {"read": True, "transfer": True, "write": True})
             entry[perm_key] = bool(value)
         self.save()
 
@@ -180,15 +185,15 @@ class ConfigManager:
         with self.lock:
             d = self.devices.get(dev_id)
             if not d:
-                return {"read": False, "transfer": False, "write": False}
+                return {"read": True, "transfer": True, "write": True}
             fp = d.get("folder_perms", {})
             entry = fp.get(item_id)
             if not entry:
-                return {"read": False, "transfer": False, "write": False}
+                return {"read": True, "transfer": True, "write": True}
             return {
-                "read": bool(entry.get("read", False)),
-                "transfer": bool(entry.get("transfer", False)),
-                "write": bool(entry.get("write", False)),
+                "read": bool(entry.get("read", True)),
+                "transfer": bool(entry.get("transfer", True)),
+                "write": bool(entry.get("write", True)),
             }
 
     def list_devices(self):
@@ -212,12 +217,17 @@ class ConfigManager:
                 if os.path.abspath(item["path"]) == path:
                     return False, "Este deja la share."
             name = os.path.basename(path.rstrip(os.sep)) or path
+            new_id = uuid.uuid4().hex[:10]
             self.shared_items.insert(0, {
-                "id": uuid.uuid4().hex[:10],
+                "id": new_id,
                 "name": name,
                 "path": path,
                 "is_dir": os.path.isdir(path),
             })
+            for d in self.devices.values():
+                d.setdefault("folder_perms", {})[new_id] = {
+                    "read": True, "transfer": True, "write": True
+                }
         self.save()
         return True, f"Adăugat: {name}"
 
