@@ -82,6 +82,7 @@ class ConfigManager:
         self.device_name = socket.gethostname() or f"Dispozitiv-{os_name}"
         self.shared_items = []
         self.devices = {}
+        self.theme = "light"
         self.load()
 
     def load(self):
@@ -94,6 +95,7 @@ class ConfigManager:
                     self.device_name = data.get("device_name") or self.device_name
                     self.shared_items = data.get("shared_items", [])
                     self.devices = data.get("devices", {})
+                    self.theme = data.get("theme", "light")
                 except Exception:
                     pass
             self.shared_items = [
@@ -108,6 +110,7 @@ class ConfigManager:
                 "device_name": self.device_name,
                 "shared_items": self.shared_items,
                 "devices": self.devices,
+                "theme": self.theme,
             }
             with open(self.config_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -118,12 +121,55 @@ class ConfigManager:
             self.device_name = name
             self.save()
 
+    def set_theme(self, theme):
+        if theme in ("light", "dark"):
+            self.theme = theme
+            self.save()
+
+    def clear_cache(self):
+        removed = 0
+        if os.path.isdir(self.cache_dir):
+            for name in os.listdir(self.cache_dir):
+                p = os.path.join(self.cache_dir, name)
+                try:
+                    if os.path.isdir(p):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.remove(p)
+                    removed += 1
+                except Exception:
+                    pass
+        return removed
+
+    def reset_settings(self):
+        with self.lock:
+            self.device_name = socket.gethostname() or f"Dispozitiv-{self.os_name}"
+            self.shared_items = []
+            self.devices = {}
+            self.theme = "light"
+            if os.path.isfile(self.config_file):
+                try:
+                    os.remove(self.config_file)
+                except Exception:
+                    pass
+        self.clear_cache()
+        self.save()
+
     def register_device(self, dev_id, name=None, os_name=None, ip=None, port=5000):
         if not dev_id or dev_id == self.device_id:
             return
         changed = False
         now = time.time()
         with self.lock:
+            if ip:
+                p_int = int(port or 5000)
+                stale_ids = [
+                    k for k, v in self.devices.items()
+                    if k != dev_id and v.get("ip") == ip and int(v.get("port") or 5000) == p_int
+                ]
+                for sk in stale_ids:
+                    del self.devices[sk]
+                    changed = True
             if dev_id not in self.devices:
                 default_fp = {
                     self.RECEIVED_ID: {"read": True, "transfer": True, "write": True}

@@ -41,7 +41,7 @@ from client import PeerClient
 
 API_PORT = 5000
 APP_TITLE = "Transfer Local LAN"
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 LOCAL_DEV_ID = "__local__"
 AUTHOR_LINE = "Aplicație creată și dezvoltată de GOP Ovidiu"
 CONTACT_LINE = "Nr. Telefon/WhatsApp: +40 766 517 650"
@@ -705,7 +705,7 @@ class TransferLocalApp(App):
         self.top_bar = RoundedBox(bg_color=C_PANEL, border_color=C_BORDER, radius=8, size_hint_y=None)
         self.brand_row = BoxLayout(spacing=dp(8))
         if self.icon_path:
-            self.top_icon = Image(source=self.icon_path, size_hint=(None, None), size=(dp(36), dp(36)), allow_stretch=True, keep_ratio=True)
+            self.top_icon = Image(source=self.icon_path, size_hint=(None, None), size=(dp(36), dp(36)), allow_stretch=True, keep_ratio=True, mipmap=True)
             icon_wrap = BoxLayout(size_hint_x=None, width=dp(38), padding=(0, dp(2)))
             icon_wrap.add_widget(self.top_icon)
             self.brand_row.add_widget(icon_wrap)
@@ -734,10 +734,13 @@ class TransferLocalApp(App):
         self.btn_theme = FlatButton(text="Mod Negru" if CURRENT_THEME == "light" else "Mod Alb", bg_color=C_BTN)
         self.btn_theme.bind(on_release=self.toggle_theme)
 
+        self.btn_info = FlatButton(text="Info", bg_color=C_BTN)
+        self.btn_info.bind(on_release=self.popup_info)
+
         self.btn_about = FlatButton(text="Despre", bg_color=C_BTN)
         self.btn_about.bind(on_release=self.popup_about)
 
-        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_about):
+        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_info, self.btn_about):
             self.btn_row.add_widget(b)
 
         self.top_bar.add_widget(self.brand_row)
@@ -770,7 +773,7 @@ class TransferLocalApp(App):
         self.left_hdr.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
         self.left_panel.add_widget(self.left_hdr)
 
-        dev_scroll = ScrollView()
+        dev_scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6), bar_color=(0.35, 0.45, 0.60, 0.8), bar_inactive_color=(0.35, 0.45, 0.60, 0.35))
         self.dev_grid = GridLayout(cols=1, spacing=dp(5), size_hint_y=None)
         self.dev_grid.bind(minimum_height=self.dev_grid.setter("height"))
         dev_scroll.add_widget(self.dev_grid)
@@ -863,7 +866,14 @@ class TransferLocalApp(App):
     def toggle_theme(self, *_):
         nxt = "dark" if CURRENT_THEME == "light" else "light"
         apply_palette(nxt)
-        self.cfg.set_theme(nxt)
+        if hasattr(self.cfg, "set_theme"):
+            self.cfg.set_theme(nxt)
+        else:
+            self.cfg.theme = nxt
+            try:
+                self.cfg.save()
+            except Exception:
+                pass
         self._refresh_theme_widgets()
 
     def _refresh_theme_widgets(self):
@@ -886,8 +896,9 @@ class TransferLocalApp(App):
         self.btn_name.set_bg(C_BTN)
         self.btn_theme.set_bg(C_BTN)
         self.btn_theme.text = ("Negru" if self.compact else "Mod Negru") if CURRENT_THEME == "light" else ("Alb" if self.compact else "Mod Alb")
+        self.btn_info.set_bg(C_BTN)
         self.btn_about.set_bg(C_BTN)
-        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_about, self.m_btn_dev, self.m_btn_right):
+        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_info, self.btn_about, self.m_btn_dev, self.m_btn_right):
             if hasattr(b, "_bc") and b._bc:
                 b._bc.rgba = C_BORDER
         self.m_btn_dev.set_bg(C_PRIMARY if self.mobile_panel == "devices" else C_BTN)
@@ -897,7 +908,7 @@ class TransferLocalApp(App):
 
     def _apply_responsive_layout(self):
         c = self.compact
-        narrow_desktop = (not c) and (Window.width < dp(900))
+        narrow_desktop = (not c) and (Window.width < dp(980))
         theme_txt_short = "Negru" if CURRENT_THEME == "light" else "Alb"
         theme_txt_long = "Mod Negru" if CURRENT_THEME == "light" else "Mod Alb"
 
@@ -905,40 +916,74 @@ class TransferLocalApp(App):
             self.top_bar.orientation = "vertical"
             btn_h = hsz(36) if c else dp(34)
             brand_h = hsz(36) if c else dp(36)
-            self.top_bar.height = brand_h + btn_h + dp(18)
             self.top_bar.padding = (dp(8), dp(6))
             self.top_bar.spacing = dp(6)
 
             self.brand_row.size_hint = (1, None)
             self.brand_row.height = brand_h
 
-            self.btn_row.size_hint = (1, None)
-            self.btn_row.height = btn_h
+            # Pe telefon/fereastra ingusta impartim butoanele curat pe 2 randuri
             if c:
-                specs = [
-                    (self.btn_scan, "Scan", 0.9),
-                    (self.btn_share, "Share", 0.9),
-                    (self.btn_perms, "Acces", 0.9),
-                    (self.btn_name, "Nume", 0.85),
-                    (self.btn_theme, theme_txt_short, 0.9),
-                    (self.btn_about, "Info", 0.75),
-                ]
-                tf = fsz(11.5)
+                self.top_bar.remove_widget(self.btn_row)
+                if not hasattr(self, "btn_grid_compact"):
+                    self.btn_grid_compact = GridLayout(cols=4, spacing=dp(5), size_hint=(1, None))
+                self.btn_grid_compact.clear_widgets()
+                self.btn_grid_compact.height = btn_h * 2 + dp(5)
+                for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_info, self.btn_about):
+                    if b.parent is not None:
+                        b.parent.remove_widget(b)
+                    b.size_hint = (1, 1)
+                    b.font_size = fsz(11.5)
+                    self.btn_grid_compact.add_widget(b)
+                self.btn_scan.text = "Scan"
+                self.btn_share.text = "Share"
+                self.btn_perms.text = "Acces"
+                self.btn_name.text = "Nume"
+                self.btn_theme.text = theme_txt_short
+                self.btn_info.text = "Info"
+                self.btn_about.text = "Despre"
+                if self.btn_grid_compact.parent is None:
+                    self.top_bar.add_widget(self.btn_grid_compact)
+                self.top_bar.height = brand_h + self.btn_grid_compact.height + dp(18)
             else:
+                if hasattr(self, "btn_grid_compact") and self.btn_grid_compact.parent is not None:
+                    self.top_bar.remove_widget(self.btn_grid_compact)
+                self.btn_row.clear_widgets()
+                for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_info, self.btn_about):
+                    if b.parent is not None:
+                        b.parent.remove_widget(b)
+                    b.size_hint = (1, 1)
+                    self.btn_row.add_widget(b)
+                if self.btn_row.parent is None:
+                    self.top_bar.add_widget(self.btn_row)
+                self.btn_row.size_hint = (1, None)
+                self.btn_row.height = btn_h
                 specs = [
                     (self.btn_scan, "Scanează", 1.0),
                     (self.btn_share, "Share-ul meu", 1.15),
                     (self.btn_perms, "Permisiuni", 1.05),
-                    (self.btn_name, "Nume", 0.8),
-                    (self.btn_theme, theme_txt_long, 1.05),
-                    (self.btn_about, "Despre", 0.85),
+                    (self.btn_name, "Nume", 0.78),
+                    (self.btn_theme, theme_txt_long, 1.02),
+                    (self.btn_info, "Info", 0.65),
+                    (self.btn_about, "Despre", 0.82),
                 ]
-                tf = dp(12.5)
-            for btn, txt, w in specs:
-                btn.text = txt
-                btn.size_hint_x = w
-                btn.font_size = tf
+                for btn, txt, w in specs:
+                    btn.text = txt
+                    btn.size_hint_x = w
+                    btn.font_size = dp(12)
+                self.top_bar.height = brand_h + btn_h + dp(18)
         else:
+            if hasattr(self, "btn_grid_compact") and self.btn_grid_compact.parent is not None:
+                self.top_bar.remove_widget(self.btn_grid_compact)
+            self.btn_row.clear_widgets()
+            for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_info, self.btn_about):
+                if b.parent is not None:
+                    b.parent.remove_widget(b)
+                b.size_hint = (None, 1)
+                self.btn_row.add_widget(b)
+            if self.btn_row.parent is None:
+                self.top_bar.add_widget(self.btn_row)
+
             self.top_bar.orientation = "horizontal"
             self.top_bar.height = dp(56)
             self.top_bar.padding = (dp(12), dp(8))
@@ -946,14 +991,15 @@ class TransferLocalApp(App):
 
             self.brand_row.size_hint = (1, 1)
             self.btn_row.size_hint = (None, 1)
-            self.btn_row.width = dp(555)
+            self.btn_row.width = dp(615)
             specs = [
-                (self.btn_scan, "Scanează", 90),
-                (self.btn_share, "Share-ul meu", 108),
-                (self.btn_perms, "Permisiuni", 92),
-                (self.btn_name, "Nume", 68),
-                (self.btn_theme, theme_txt_long, 92),
-                (self.btn_about, "Despre", 74),
+                (self.btn_scan, "Scanează", 88),
+                (self.btn_share, "Share-ul meu", 106),
+                (self.btn_perms, "Permisiuni", 90),
+                (self.btn_name, "Nume", 66),
+                (self.btn_theme, theme_txt_long, 90),
+                (self.btn_info, "Info", 58),
+                (self.btn_about, "Despre", 72),
             ]
             for btn, txt, w in specs:
                 btn.text = txt
@@ -1198,7 +1244,7 @@ class TransferLocalApp(App):
             box = BoxLayout(orientation="vertical", padding=dp(24), spacing=dp(12))
             box.add_widget(Widget())
             if self.icon_path:
-                img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(96), dp(96)), pos_hint={"center_x": 0.5})
+                img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(96), dp(96)), pos_hint={"center_x": 0.5}, allow_stretch=True, keep_ratio=True, mipmap=True)
                 box.add_widget(img)
             welcome = Label(
                 text=f"[b][size=18sp]{APP_TITLE}[/size][/b]\n\n"
@@ -1281,7 +1327,7 @@ class TransferLocalApp(App):
         col_hdr.add_widget(c2)
         self.right_panel.add_widget(col_hdr)
 
-        scroll = ScrollView()
+        scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6), bar_color=(0.35, 0.45, 0.60, 0.8), bar_inactive_color=(0.35, 0.45, 0.60, 0.35))
         self.remote_grid = GridLayout(cols=1, spacing=dp(3), size_hint_y=None)
         self.remote_grid.bind(minimum_height=self.remote_grid.setter("height"))
         scroll.add_widget(self.remote_grid)
@@ -1424,7 +1470,7 @@ class TransferLocalApp(App):
                 radius=5, size_hint_y=None, height=hsz(44),
                 padding=(dp(10), dp(2)), spacing=dp(8),
             )
-            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
+            tag = f"[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else f"[color={HEX_FILE}][FIȘIER][/color]"
             lbl = Label(
                 text=f"{tag}  {e['name']}",
                 markup=True, font_size=fsz(12.5), halign="left", valign="middle", color=C_TEXT,
@@ -1474,7 +1520,7 @@ class TransferLocalApp(App):
                 size_hint_y=None, height=dp(50),
                 padding=(dp(10), dp(4)), spacing=dp(8),
             )
-            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else "[color={HEX_FILE}][b][FIȘIER][/b][/color]"
+            tag = f"[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else f"[color={HEX_FILE}][b][FIȘIER][/b][/color]"
             lbl = Label(
                 text=f"{tag}  [b]{it['name']}[/b]\n[size=10.5sp]{self._perm_badges_text(perms)}[/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT if has_acc else C_MUTED,
@@ -1558,7 +1604,7 @@ class TransferLocalApp(App):
                 radius=5, size_hint_y=None, height=hsz(44),
                 padding=(dp(10), dp(2)), spacing=dp(8),
             )
-            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
+            tag = f"[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else f"[color={HEX_FILE}][FIȘIER][/color]"
             lbl = Label(
                 text=f"{tag}  {e['name']}",
                 markup=True, font_size=fsz(12.5), halign="left", valign="middle", color=C_TEXT,
@@ -1933,7 +1979,7 @@ class TransferLocalApp(App):
         hdr.add_widget(bf)
         self.right_panel.add_widget(hdr)
 
-        scroll = ScrollView()
+        scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6), bar_color=(0.35, 0.45, 0.60, 0.8), bar_inactive_color=(0.35, 0.45, 0.60, 0.35))
         grid = GridLayout(cols=1, spacing=dp(5), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
         scroll.add_widget(grid)
@@ -1941,7 +1987,7 @@ class TransferLocalApp(App):
 
         for it in self.cfg.list_shares(include_received=True):
             card = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, size_hint_y=None, height=hsz(52), padding=(dp(10), dp(4)), spacing=dp(8))
-            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
+            tag = f"[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else f"[color={HEX_FILE}][FIȘIER][/color]"
             extra = " (implicit)" if it["system"] else ""
             t = Label(
                 text=f"{tag}  [b]{it['name']}{extra}[/b]\n[size=10.5sp][color={HEX_MUTED}]{it['size']}[/color][/size]",
@@ -1971,14 +2017,19 @@ class TransferLocalApp(App):
         devices = self._get_all_devices_sorted()
         hdr = Label(
             text="[b]Permisiuni pe dispozitiv și pe dosar[/b]\n"
-                 "[size=11sp][color={HEX_MUTED}]Alege un dispozitiv, apoi bifează la ce dosare are acces (Citire / Transfer / Scriere).[/color][/size]",
+                 f"[size=11sp][color={HEX_MUTED}]Alege un dispozitiv, apoi bifează la ce dosare are acces (Citire / Transfer / Scriere).[/color][/size]",
             markup=True, halign="left", valign="top", size_hint_y=None, color=C_TEXT,
         )
         hdr.bind(
             width=lambda i, v: setattr(i, "text_size", (v, None)),
             texture_size=lambda i, v: setattr(i, "height", v[1] + dp(6)),
         )
-        self.right_panel.add_widget(hdr)
+        perms_top = BoxLayout(size_hint_y=None, height=hsz(42), spacing=dp(8))
+        perms_top.add_widget(hdr)
+        b_clean = FlatButton(text="Șterge offline", bg_color=C_DANGER, size_hint_x=None, width=dp(116 if not IS_TOUCH else 132), font_size=fsz(11.5), bold=True)
+        b_clean.bind(on_release=self._clean_offline_devices)
+        perms_top.add_widget(b_clean)
+        self.right_panel.add_widget(perms_top)
 
         if not devices:
             self.right_panel.add_widget(Label(text="Nu există dispozitive detectate încă.", color=C_MUTED))
@@ -2001,7 +2052,7 @@ class TransferLocalApp(App):
         dev_scroll.add_widget(dev_bar)
         self.right_panel.add_widget(dev_scroll)
 
-        scroll = ScrollView()
+        scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6), bar_color=(0.35, 0.45, 0.60, 0.8), bar_inactive_color=(0.35, 0.45, 0.60, 0.35))
         grid = GridLayout(cols=1, spacing=dp(6), size_hint_y=None)
         grid.bind(minimum_height=grid.setter("height"))
         scroll.add_widget(grid)
@@ -2044,21 +2095,107 @@ class TransferLocalApp(App):
         self.perm_dev_id = did
         self._render_right()
 
+    def _clean_offline_devices(self, *_):
+        online_ids = list(self.discovery.get_online_map().keys())
+        if hasattr(self.cfg, "remove_offline_devices"):
+            n = self.cfg.remove_offline_devices(online_ids)
+        else:
+            online_set = set(online_ids)
+            stale = [d["id"] for d in self.cfg.list_devices() if d["id"] not in online_set]
+            for sid in stale:
+                self.cfg.remove_device(sid)
+            n = len(stale)
+        self.set_idle_status(f"Au fost șterse {n} dispozitive offline salvate.")
+        self._render_right()
+
     def _toggle_all_folder_perms(self, sid, allow):
         self.cfg.set_folder_all_permissions(self.perm_dev_id, sid, allow)
         self._render_right()
 
     # ---------------- POPUPS ----------------
+    def popup_info(self, *_):
+        outer = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
+        scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6))
+        content = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(10), dp(8)), size_hint_y=None)
+        content.bind(minimum_height=content.setter("height"))
+
+        info_text = (
+            f"[b][size=16sp]Ce face {APP_TITLE}?[/size][/b]\n"
+            f"[color={HEX_MUTED}]Aplicație nativă de transfer și gestionare fișiere în rețeaua locală (Wi-Fi / LAN), "
+            f"fără internet, fără cabluri și fără browser.[/color]\n\n"
+            f"[b][color={HEX_ACCENT}]Funcții pe Windows (PC):[/color][/b]\n"
+            f"• Interfață stil Windows Explorer cu temă Albă sau Neagră.\n"
+            f"• Acces complet la toate partițiile (C:, D:, stick-uri USB) și scurtături rapide.\n"
+            f"• Buton dedicat [b]Windows Explorer[/b] pentru selectare nativă de fișiere/dosare.\n"
+            f"• Transfer de pe un singur dispozitiv: [b]Copiază / Mută / Lipește[/b] între PC, telefon și tabletă (fișiere și dosare întregi).\n"
+            f"• Redenumire, creare dosar nou, ștergere cu confirmare, descărcare (dosarele ca ZIP).\n"
+            f"• [b]Deschide[/b] (stream direct) și [b]Deschide cu...[/b] (meniul nativ Windows).\n"
+            f"• Rămâne activă în bară și împiedică PC-ul să intre în Sleep cât timp este deschisă.\n\n"
+            f"[b][color={HEX_ACCENT}]Funcții pe Android (telefon / tabletă):[/color][/b]\n"
+            f"• Interfață adaptivă (2 coloane pe tabletă, tab-uri pe telefon) cu butoane și scris mărite.\n"
+            f"• Scurtături rapide: Intern, Descărcări, Documente, Imagini, Muzică, Filme, DCIM + detectare automată Card SD și USB cu numele real.\n"
+            f"• Acces complet la toate fișierele (Android 11+) și permisiune de instalare APK.\n"
+            f"• Butonul [b]Back[/b] minimizează aplicația în fundal fără să o închidă (păstrează Wi-Fi și procesorul active cu ecranul stins).\n"
+            f"• [i]Recomandare Android:[/i] Setări → Aplicații → Transfer Local LAN → Baterie → Fără restricții.\n\n"
+            f"[b][color={HEX_ACCENT}]Cum faci un transfer rapid:[/color][/b]\n"
+            f"1. Alege [b]Acest dispozitiv[/b] (sau alt dispozitiv online) din stânga.\n"
+            f"2. Apasă o dată pe fișier/dosar și alege [b]Copiază[/b] sau [b]Mută[/b].\n"
+            f"3. Intră în dosarul dorit de pe celălalt dispozitiv și apasă [b]Lipește (1)[/b]."
+        )
+        lbl = Label(
+            text=info_text, markup=True, halign="left", valign="top",
+            color=C_TEXT, font_size=fsz(12), size_hint_y=None,
+        )
+        lbl.bind(
+            width=lambda i, v: setattr(i, "text_size", (v - dp(10), None)),
+            texture_size=lambda i, v: setattr(i, "height", v[1] + dp(10)),
+        )
+        content.add_widget(lbl)
+        scroll.add_widget(content)
+        outer.add_widget(scroll)
+
+        btn = FlatButton(text="Înapoi", bg_color=C_PRIMARY, size_hint_y=None, height=hsz(38), bold=True, font_size=fsz(12))
+        outer.add_widget(btn)
+
+        pop = make_light_popup("Informații și ghid aplicație", outer, size=(min(Window.width * 0.94, dp(560)), min(Window.height * 0.90, dp(520))))
+        btn.bind(on_release=pop.dismiss)
+        pop.open()
+
+    def _open_folder_path(self, path, pop_to_dismiss=None):
+        os.makedirs(path, exist_ok=True)
+        if not IS_TOUCH and sys.platform.startswith("win"):
+            os.startfile(path)
+        else:
+            if pop_to_dismiss is not None:
+                pop_to_dismiss.dismiss()
+            self.selected_device_id = LOCAL_DEV_ID
+            self.selected_device = {
+                "id": LOCAL_DEV_ID,
+                "name": f"{self.cfg.device_name} (Acest dispozitiv)",
+                "os": self.os_name,
+                "ip": "Local",
+                "online": True,
+            }
+            self.is_local_selected = True
+            self.local_path = path
+            self.right_mode = "device"
+            self._update_top_btns()
+            self._update_mobile_tab_label()
+            self._render_devices()
+            self._load_remote_view()
+            if self.compact:
+                self.switch_mobile_panel("right")
+
     def popup_about(self, *_):
         outer = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
-        scroll = ScrollView(size_hint=(1, 1))
+        scroll = ScrollView(scroll_type=['bars', 'content'], bar_width=dp(10 if IS_TOUCH else 6), size_hint=(1, 1))
         content = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(8), dp(6)), size_hint_y=None)
         content.bind(minimum_height=content.setter("height"))
 
         if self.icon_path:
             img_box = BoxLayout(size_hint=(1, None), height=dp(96))
             img_box.add_widget(Widget())
-            img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(92), dp(92)), allow_stretch=True, keep_ratio=True)
+            img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(92), dp(92)), allow_stretch=True, keep_ratio=True, mipmap=True)
             img_box.add_widget(img)
             img_box.add_widget(Widget())
             content.add_widget(img_box)
@@ -2071,6 +2208,8 @@ class TransferLocalApp(App):
                 f"[size=11.5sp][color={HEX_MUTED}]Transfer local rapid între Windows și Android, fără browser.[/color][/size]\n\n"
                 f"[b]Locație setări (config_v3.json):[/b]\n"
                 f"[size=11sp][color={HEX_MUTED}]{self.cfg.data_dir}[/color][/size]\n\n"
+                f"[b]Dosar fișiere primite:[/b]\n"
+                f"[size=11sp][color={HEX_ACCENT}][ref=received]{self.cfg.received_dir}[/ref][/color][/size]\n\n"
                 f"[b]Fișiere temporare (cache):[/b]\n"
                 f"[size=11sp][color={HEX_MUTED}]{self.cfg.cache_dir}[/color][/size]"
             ),
@@ -2082,16 +2221,14 @@ class TransferLocalApp(App):
         )
         content.add_widget(lbl)
 
-        # Butoane utile: Deschide folder (PC), Goleste cache, Reseteaza setarile
-        tools = BoxLayout(size_hint_y=None, height=hsz(36), spacing=dp(6))
-        if not IS_TOUCH and sys.platform.startswith("win"):
-            b_open = FlatButton(text="Deschide folder", bg_color=C_BTN, font_size=dp(11.5))
-            b_open.bind(on_release=lambda *_: os.startfile(self.cfg.data_dir))
-            tools.add_widget(b_open)
+        # Butoane utile pe 2 coloane ca sa se vada mereu curat
+        tools = GridLayout(cols=2, spacing=dp(6), size_hint_y=None, height=hsz(38) * 2 + dp(6))
+        b_recv = FlatButton(text="Fișiere primite", bg_color=C_OK, font_size=fsz(11.5), bold=True)
+        b_open = FlatButton(text="Folder setări", bg_color=C_BTN, font_size=fsz(11.5))
         b_cache = FlatButton(text="Golește cache", bg_color=C_WARN, font_size=fsz(11.5), bold=True)
         b_reset = FlatButton(text="Resetează setările", bg_color=C_DANGER, font_size=fsz(11.5), bold=True)
-        tools.add_widget(b_cache)
-        tools.add_widget(b_reset)
+        for tb in (b_recv, b_open, b_cache, b_reset):
+            tools.add_widget(tb)
         content.add_widget(tools)
 
         scroll.add_widget(content)
@@ -2104,16 +2241,33 @@ class TransferLocalApp(App):
         btns.add_widget(btn)
         outer.add_widget(btns)
 
-        pop_w = min(Window.width * 0.94, dp(480))
-        pop_h = min(Window.height * 0.90, dp(480))
+        pop_w = min(Window.width * 0.94, dp(500))
+        pop_h = min(Window.height * 0.92, dp(560))
         pop = make_light_popup("Despre aplicație", outer, size=(pop_w, pop_h))
 
+        lbl.bind(on_ref_press=lambda _i, ref: self._open_folder_path(self.cfg.received_dir, pop) if ref == "received" else None)
+        b_recv.bind(on_release=lambda *_: self._open_folder_path(self.cfg.received_dir, pop))
+        b_open.bind(on_release=lambda *_: self._open_folder_path(self.cfg.data_dir, pop))
+
         def do_clear_cache(*_):
-            n = self.cfg.clear_cache()
+            if hasattr(self.cfg, "clear_cache"):
+                n = self.cfg.clear_cache()
+            else:
+                n = 0
+                if os.path.isdir(self.cfg.cache_dir):
+                    for nm in os.listdir(self.cfg.cache_dir):
+                        p = os.path.join(self.cfg.cache_dir, nm)
+                        shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
+                        n += 1
             self.set_idle_status(f"Cache golit ({n} elemente temporare șterse).")
 
         def do_reset(*_):
-            self.cfg.reset_settings()
+            if hasattr(self.cfg, "reset_settings"):
+                self.cfg.reset_settings()
+            else:
+                self.cfg.shared_items = []
+                self.cfg.devices = {}
+                self.cfg.save()
             self.selected_device_id = None
             self.selected_device = None
             self.remote_folder = None
@@ -2286,66 +2440,178 @@ class TransferLocalApp(App):
 
     def _open_file_chooser(self, dirselect, on_done):
         box = BoxLayout(orientation="vertical", spacing=dp(6))
-        chooser = FileChooserListView(
-            path=default_browse_path(), dirselect=dirselect, multiselect=not dirselect
-        )
+        state = {"path": default_browse_path(), "selected": set(), "last_tap": (None, 0.0)}
 
-        # Bara cu unitati de stocare (C:, D:, USB) si scurtaturi
+        # Bara cu unitati de stocare si scurtaturi (cu scroll orizontal usor)
         roots = list_storage_roots()
         if roots:
-            r_scroll = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(36), bar_width=2)
+            r_scroll = ScrollView(
+                do_scroll_y=False, do_scroll_x=True,
+                scroll_type=['bars', 'content'], size_hint_y=None, height=hsz(36), bar_width=dp(4)
+            )
             r_bar = GridLayout(rows=1, spacing=dp(5), size_hint=(None, 1))
             r_bar.bind(minimum_width=r_bar.setter("width"))
             for title, rpath in roots:
-                w = max(dp(72), dp(len(title) * 7.5 + 22))
-                rb = FlatButton(text=title, bg_color=C_BTN, size_hint_x=None, width=w, font_size=dp(11.5), bold=True)
-                rb.bind(on_release=lambda _, p=rpath: self._set_chooser_path(chooser, path_ti, p))
+                w = max(dp(76), dp(len(title) * 8.0 + (34 if IS_TOUCH else 22)))
+                rb = FlatButton(text=title, bg_color=C_BTN, size_hint_x=None, width=w, font_size=fsz(11.5), bold=True)
+                rb.bind(on_release=lambda _, p=rpath: load_dir(p))
                 r_bar.add_widget(rb)
             r_scroll.add_widget(r_bar)
             box.add_widget(r_scroll)
 
         # Bara de adresa editabila + buton Sus
-        p_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(5))
-        btn_up = FlatButton(text="↑ Sus", bg_color=C_BTN, size_hint_x=None, width=dp(64), font_size=dp(11.5))
-        path_ti = TextInput(text=chooser.path, multiline=False, font_size=dp(12.5))
-        btn_go = FlatButton(text="Mergi", bg_color=C_PRIMARY, size_hint_x=None, width=dp(62), font_size=dp(11.5), bold=True)
-
-        def go_up(*_):
-            parent = os.path.dirname(chooser.path.rstrip(os.sep + "/"))
-            if sys.platform.startswith("win") and len(parent) == 2 and parent[1] == ":":
-                parent = parent + os.sep
-            if parent and os.path.isdir(parent):
-                self._set_chooser_path(chooser, path_ti, parent)
-
-        def go_typed(*_):
-            target = path_ti.text.strip()
-            if sys.platform.startswith("win") and len(target) == 2 and target[1] == ":":
-                target = target + os.sep
-            if os.path.isdir(target):
-                self._set_chooser_path(chooser, path_ti, target)
-            else:
-                path_ti.text = chooser.path
-
-        btn_up.bind(on_release=go_up)
-        btn_go.bind(on_release=go_typed)
-        path_ti.bind(on_text_validate=go_typed)
-        chooser.bind(path=lambda _i, v: setattr(path_ti, "text", v))
-
+        p_row = BoxLayout(size_hint_y=None, height=hsz(34), spacing=dp(5))
+        btn_up = FlatButton(text="↑ Sus", bg_color=C_BTN, size_hint_x=None, width=dp(72), font_size=fsz(11.5))
+        path_ti = TextInput(text=state["path"], multiline=False, font_size=fsz(12.5))
+        btn_go = FlatButton(text="Mergi", bg_color=C_PRIMARY, size_hint_x=None, width=dp(68), font_size=fsz(11.5), bold=True)
         p_row.add_widget(btn_up)
         p_row.add_widget(path_ti)
         p_row.add_widget(btn_go)
         box.add_widget(p_row)
 
-        # FileChooser are text deschis in Kivy implicit, il punem pe fundal inchis discret ca sa fie lizibil
-        fc_wrap = RoundedBox(bg_color=(0.14, 0.16, 0.20, 1), radius=6, padding=dp(4))
-        fc_wrap.add_widget(chooser)
-        box.add_widget(fc_wrap)
+        # Lista custom cu scroll fluid pe Android si PC
+        list_wrap = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, padding=dp(4))
+        l_scroll = ScrollView(
+            scroll_type=['bars', 'content'],
+            bar_width=dp(12 if IS_TOUCH else 8),
+            bar_color=(0.25, 0.45, 0.70, 0.85),
+            bar_inactive_color=(0.35, 0.45, 0.60, 0.4),
+        )
+        l_grid = GridLayout(cols=1, spacing=dp(3), size_hint_y=None)
+        l_grid.bind(minimum_height=l_grid.setter("height"))
+        l_scroll.add_widget(l_grid)
+        list_wrap.add_widget(l_scroll)
+        box.add_widget(list_wrap)
 
-        btns = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        cb = FlatButton(text="Anulează", bg_color=C_BTN)
+        sel_lbl = Label(
+            text="Atinge un dosar pentru a-l selecta sau deschide." if dirselect else "Atinge fișierele dorite (sau dublu-click pe un dosar).",
+            font_size=fsz(11), color=C_MUTED, size_hint_y=None, height=dp(20), halign="left", valign="middle",
+            shorten=True, shorten_from="right",
+        )
+        sel_lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+        box.add_widget(sel_lbl)
+
+        row_map = {}
+
+        def update_sel_label():
+            cnt = len(state["selected"])
+            if cnt == 0:
+                sel_lbl.text = f"Dosar curent: {state['path']}" if dirselect else "Niciun fișier selectat."
+            elif cnt == 1:
+                sel_lbl.text = f"Selectat: {os.path.basename(next(iter(state['selected'])))}"
+            else:
+                sel_lbl.text = f"Selectate: {cnt} elemente"
+
+        def on_item_tap(full, is_dir):
+            now = time.time()
+            last_p, last_t = state["last_tap"]
+            state["last_tap"] = (full, now)
+            is_double = (last_p == full and (now - last_t) < 0.45)
+
+            if is_dir and is_double:
+                load_dir(full)
+                return
+
+            if dirselect:
+                state["selected"] = {full} if is_dir else set()
+            else:
+                if is_dir:
+                    load_dir(full)
+                    return
+                if full in state["selected"]:
+                    state["selected"].remove(full)
+                else:
+                    state["selected"].add(full)
+
+            for p, rw in row_map.items():
+                is_s = p in state["selected"]
+                rw.set_bg(C_ROW_SEL if is_s else C_ROW)
+                rw.set_border(C_PRIMARY if is_s else C_BORDER)
+            update_sel_label()
+
+        def load_dir(new_path):
+            if not os.path.isdir(new_path):
+                path_ti.text = state["path"]
+                return
+            state["path"] = new_path
+            state["selected"] = set()
+            path_ti.text = new_path
+            l_grid.clear_widgets()
+            row_map.clear()
+            l_scroll.scroll_y = 1.0
+
+            try:
+                names = os.listdir(new_path)
+            except Exception as e:
+                l_grid.add_widget(Label(text=f"Nu se poate citi: {e}", color=C_DANGER, size_hint_y=None, height=hsz(48)))
+                update_sel_label()
+                return
+
+            entries = []
+            for nm in names:
+                full = os.path.join(new_path, nm)
+                try:
+                    is_d = os.path.isdir(full)
+                    if is_d:
+                        entries.append((nm, full, True, "Dosar"))
+                    elif not dirselect and os.path.isfile(full):
+                        entries.append((nm, full, False, format_size(os.path.getsize(full))))
+                except Exception:
+                    continue
+            entries.sort(key=lambda x: (not x[2], x[0].lower()))
+
+            if not entries:
+                l_grid.add_widget(Label(text="Dosar gol.", color=C_MUTED, size_hint_y=None, height=hsz(48)))
+            else:
+                for nm, full, is_d, sz_txt in entries:
+                    row = ClickableRow(
+                        bg_color=C_ROW, border_color=C_BORDER, radius=5,
+                        size_hint_y=None, height=hsz(44), padding=(dp(10), dp(2)), spacing=dp(6),
+                    )
+                    tag = f"[color={HEX_DIR}][b][DOSAR][/b][/color]" if is_d else f"[color={HEX_FILE}][FIȘIER][/color]"
+                    lbl = Label(
+                        text=f"{tag}  {nm}", markup=True, font_size=fsz(12.5),
+                        color=C_TEXT, halign="left", valign="middle", shorten=True, shorten_from="right",
+                    )
+                    lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+                    row.add_widget(lbl)
+
+                    if is_d and dirselect:
+                        b_in = FlatButton(text="Intră >", bg_color=C_BTN, size_hint_x=None, width=dp(68 if not IS_TOUCH else 78), font_size=fsz(11))
+                        b_in.bind(on_release=lambda _, p=full: load_dir(p))
+                        row.add_widget(b_in)
+                    else:
+                        sz = Label(text=sz_txt, font_size=fsz(11), color=C_MUTED, size_hint_x=None, width=dp(84), halign="right", valign="middle")
+                        sz.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+                        row.add_widget(sz)
+
+                    row.bind(on_release=lambda _, p=full, d=is_d: on_item_tap(p, d))
+                    row_map[full] = row
+                    l_grid.add_widget(row)
+            update_sel_label()
+
+        def go_up(*_):
+            parent = os.path.dirname(state["path"].rstrip(os.sep + "/"))
+            if sys.platform.startswith("win") and len(parent) == 2 and parent[1] == ":":
+                parent = parent + os.sep
+            if parent and os.path.isdir(parent):
+                load_dir(parent)
+
+        def go_typed(*_):
+            target = path_ti.text.strip()
+            if sys.platform.startswith("win") and len(target) == 2 and target[1] == ":":
+                target = target + os.sep
+            load_dir(target)
+
+        btn_up.bind(on_release=go_up)
+        btn_go.bind(on_release=go_typed)
+        path_ti.bind(on_text_validate=go_typed)
+
+        btns = BoxLayout(size_hint_y=None, height=hsz(40), spacing=dp(8))
+        cb = FlatButton(text="Anulează", bg_color=C_BTN, font_size=fsz(12))
         btns.add_widget(cb)
         if sys.platform.startswith("win"):
-            wb = FlatButton(text="Windows Explorer", bg_color=C_OK, bold=True)
+            wb = FlatButton(text="Windows Explorer", bg_color=C_OK, bold=True, font_size=fsz(12))
             def open_win_native(*_):
                 def w_worker():
                     res = open_native_windows_dialog(dirselect=dirselect)
@@ -2354,22 +2620,24 @@ class TransferLocalApp(App):
                 threading.Thread(target=w_worker, daemon=True).start()
             wb.bind(on_release=open_win_native)
             btns.add_widget(wb)
-        ob = FlatButton(text="Selectează", bg_color=C_PRIMARY, bold=True)
+        ob = FlatButton(text="Selectează", bg_color=C_PRIMARY, bold=True, font_size=fsz(12))
         btns.add_widget(ob)
         box.add_widget(btns)
-        sh = (0.95, 0.88) if self.compact else (0.86, 0.84)
+
+        sh = (0.96, 0.92) if self.compact else (0.86, 0.86)
         pop = make_light_popup("Alege un dosar" if dirselect else "Alege fișiere", box, size_hint=sh)
         cb.bind(on_release=pop.dismiss)
 
         def ok(*_):
-            sel = list(chooser.selection)
+            sel = list(state["selected"])
             if dirselect and not sel:
-                sel = [chooser.path]
+                sel = [state["path"]]
             pop.dismiss()
             if sel:
                 on_done(sel)
 
         ob.bind(on_release=ok)
+        load_dir(state["path"])
         pop.open()
 
     def on_stop(self):
