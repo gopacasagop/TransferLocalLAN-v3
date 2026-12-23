@@ -25,16 +25,7 @@ jobs:
           KIVY_NO_FILELOG: "1"
           KIVY_NO_CONSOLELOG: "0"
         run: |
-          pyinstaller --noconfirm --clean --onedir --noupx --windowed `
-            --name "TransferLocalLAN" `
-            --collect-all kivy `
-            --collect-all kivy_deps.sdl2 `
-            --collect-all kivy_deps.glew `
-            --collect-all kivy_deps.angle `
-            --collect-all flask `
-            --collect-all werkzeug `
-            --collect-all jinja2 `
-            main.py
+          python -c "import os, subprocess, sys; from kivy_deps import sdl2, glew, angle; bins = sdl2.dep_bins + glew.dep_bins + angle.dep_bins; args = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onedir', '--noupx', '--windowed', '--name', 'TransferLocalLAN', '--collect-all', 'kivy', '--collect-all', 'flask', '--collect-all', 'werkzeug', '--collect-all', 'jinja2']; [args.extend(['--add-binary', f'{os.path.join(b, \"*.dll\")};.']) for b in bins if os.path.isdir(b)]; args.append('main.py'); subprocess.check_call(args)"
       - name: Zip Windows EXE folder
         shell: pwsh
         run: |
