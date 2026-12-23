@@ -1,5 +1,9 @@
 import os
 import sys
+
+if sys.platform.startswith("win"):
+    os.environ.setdefault("KIVY_GL_BACKEND", "angle_sdl2")
+
 import shutil
 import mimetypes
 import threading
@@ -243,6 +247,9 @@ def try_stream_natively(url, filename):
 
 # ---------------- APLICATIA PRINCIPALA ----------------
 class TransferLocalApp(App):
+    def _is_compact(self):
+        return Window.width < dp(680)
+
     def build(self):
         self.title = "Transfer Local LAN"
         self.os_name = detect_os_name()
@@ -264,44 +271,59 @@ class TransferLocalApp(App):
         self.remote_client = None
         self.remote_folder = None  # None = lista de dosare, altfel (item_id, sub, root_name, perms)
         self.right_mode = "device"  # device | share | perms
+        self.mobile_panel = "devices"  # devices | right
+        self.compact = self._is_compact()
 
-        root = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
+        self.root_box = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(8))
 
-        # 1. BARA DE SUS (Simpla, curata)
-        top = RoundedBox(bg_color=C_PANEL, radius=12, size_hint_y=None, height=dp(58), padding=(dp(14), dp(8)), spacing=dp(10))
+        # 1. BARA DE SUS (adaptiva: 2 randuri pe telefon, 1 rand pe tableta/PC)
+        self.top_bar = RoundedBox(bg_color=C_PANEL, radius=12, size_hint_y=None)
         self.my_lbl = Label(
             text=self._my_header_text(),
             markup=True, halign="left", valign="middle", color=C_TEXT,
+            shorten=True, shorten_from="right",
         )
         self.my_lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-        top.add_widget(self.my_lbl)
 
-        self.btn_scan = FlatButton(text="Scanează", bg_color=C_OK, size_hint_x=None, width=dp(96), bold=True)
+        self.btn_row = BoxLayout(spacing=dp(6))
+        self.btn_scan = FlatButton(text="Scanează", bg_color=C_OK, bold=True)
         self.btn_scan.bind(on_release=self._do_scan)
-        top.add_widget(self.btn_scan)
 
-        self.btn_share = FlatButton(text="Share-ul meu", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(118), bold=True)
+        self.btn_share = FlatButton(text="Share-ul meu", bg_color=C_MUTED_BTN, bold=True)
         self.btn_share.bind(on_release=lambda *_: self.set_right_mode("share"))
-        top.add_widget(self.btn_share)
 
-        self.btn_perms = FlatButton(text="Permisiuni", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(104), bold=True)
+        self.btn_perms = FlatButton(text="Permisiuni", bg_color=C_MUTED_BTN, bold=True)
         self.btn_perms.bind(on_release=lambda *_: self.set_right_mode("perms"))
-        top.add_widget(self.btn_perms)
 
-        btn_name = FlatButton(text="Nume", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(70))
-        btn_name.bind(on_release=self.popup_rename)
-        top.add_widget(btn_name)
-        root.add_widget(top)
+        self.btn_name = FlatButton(text="Nume", bg_color=C_MUTED_BTN)
+        self.btn_name.bind(on_release=self.popup_rename)
 
-        # 2. ZONA CENTRALA (2 panouri: Stanga = Toate dispozitivele, Dreapta = Dosare / Permisiuni / Share)
-        is_mobile = kivy_platform in ("android", "ios")
-        body = BoxLayout(orientation="vertical" if is_mobile else "horizontal", spacing=dp(10))
+        self.btn_row.add_widget(self.btn_scan)
+        self.btn_row.add_widget(self.btn_share)
+        self.btn_row.add_widget(self.btn_perms)
+        self.btn_row.add_widget(self.btn_name)
+
+        self.top_bar.add_widget(self.my_lbl)
+        self.top_bar.add_widget(self.btn_row)
+        self.root_box.add_widget(self.top_bar)
+
+        # 2. TAB-URI PENTRU TELEFON (vizibile doar pe ecrane inguste)
+        self.m_tabs = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
+        self.m_btn_dev = FlatButton(text="Dispozitive", bg_color=C_PRIMARY, bold=True, font_size=dp(13))
+        self.m_btn_dev.bind(on_release=lambda *_: self.switch_mobile_panel("devices"))
+        self.m_btn_right = FlatButton(text="Dosare", bg_color=C_MUTED_BTN, bold=True, font_size=dp(13))
+        self.m_btn_right.bind(on_release=lambda *_: self.switch_mobile_panel("right"))
+        self.m_tabs.add_widget(self.m_btn_dev)
+        self.m_tabs.add_widget(self.m_btn_right)
+        self.root_box.add_widget(self.m_tabs)
+
+        # 3. ZONA CENTRALA
+        self.body_box = BoxLayout(orientation="horizontal", spacing=dp(10))
 
         # Panou Stanga: Toate dispozitivele
-        left = RoundedBox(
+        self.left_panel = RoundedBox(
             bg_color=C_PANEL, radius=12, orientation="vertical",
             padding=dp(10), spacing=dp(8),
-            size_hint=(1, 0.36) if is_mobile else (0.33, 1),
         )
         left_hdr = Label(
             text="[b]Dispozitive în rețea[/b]", markup=True,
@@ -309,37 +331,38 @@ class TransferLocalApp(App):
             halign="left", valign="middle",
         )
         left_hdr.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-        left.add_widget(left_hdr)
+        self.left_panel.add_widget(left_hdr)
 
         dev_scroll = ScrollView()
         self.dev_grid = GridLayout(cols=1, spacing=dp(6), size_hint_y=None)
         self.dev_grid.bind(minimum_height=self.dev_grid.setter("height"))
         dev_scroll.add_widget(self.dev_grid)
-        left.add_widget(dev_scroll)
-        body.add_widget(left)
+        self.left_panel.add_widget(dev_scroll)
 
         # Panou Dreapta: Continut dinamic
         self.right_panel = RoundedBox(
             bg_color=C_PANEL, radius=12, orientation="vertical",
-            padding=dp(12), spacing=dp(8),
-            size_hint=(1, 0.64) if is_mobile else (0.67, 1),
+            padding=dp(10), spacing=dp(8),
         )
-        body.add_widget(self.right_panel)
-        root.add_widget(body)
+        self.root_box.add_widget(self.body_box)
 
-        # 3. BARA DE TRANSFER (Jos — grafic + procentual + cat a transferat / cat mai are)
-        self.tx_box = RoundedBox(bg_color=C_PANEL, radius=12, orientation="vertical", size_hint_y=None, height=dp(68), padding=(dp(14), dp(8)), spacing=dp(4))
-        tx_top = BoxLayout(size_hint_y=None, height=dp(20))
+        # 4. BARA DE TRANSFER (Jos)
+        self.tx_box = RoundedBox(
+            bg_color=C_PANEL, radius=12, orientation="vertical",
+            size_hint_y=None, height=dp(72), padding=(dp(12), dp(8)), spacing=dp(4),
+        )
+        tx_top = BoxLayout(size_hint_y=None, height=dp(20), spacing=dp(6))
         self.tx_title = Label(
-            text="Gata de transfer — alege un dispozitiv din stânga.",
-            font_size=dp(12.5), color=C_MUTED, halign="left", valign="middle",
+            text="Gata de transfer — alege un dispozitiv.",
+            font_size=dp(12), color=C_MUTED, halign="left", valign="middle",
+            shorten=True, shorten_from="right",
         )
         self.tx_title.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
         tx_top.add_widget(self.tx_title)
 
         self.tx_pct = Label(
-            text="", font_size=dp(13), bold=True, color=C_PRIMARY_H,
-            size_hint_x=None, width=dp(68), halign="right", valign="middle",
+            text="", font_size=dp(12.5), bold=True, color=C_PRIMARY_H,
+            size_hint_x=None, width=dp(62), halign="right", valign="middle",
         )
         self.tx_pct.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
         tx_top.add_widget(self.tx_pct)
@@ -349,16 +372,123 @@ class TransferLocalApp(App):
         self.tx_box.add_widget(self.tx_bar)
 
         self.tx_details = Label(
-            text="", font_size=dp(11.5), color=C_MUTED,
+            text="", font_size=dp(11), color=C_MUTED,
             size_hint_y=None, height=dp(18), halign="left", valign="middle",
+            shorten=True, shorten_from="right",
         )
         self.tx_details.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
         self.tx_box.add_widget(self.tx_details)
-        root.add_widget(self.tx_box)
+        self.root_box.add_widget(self.tx_box)
+
+        self._apply_responsive_layout()
+        Window.bind(size=self._on_window_resize)
 
         Clock.schedule_once(lambda *_: self._start_services(), 0.2)
         Clock.schedule_interval(lambda *_: self._periodic_refresh(), 2.5)
-        return root
+        return self.root_box
+
+    def _on_window_resize(self, *_):
+        new_compact = self._is_compact()
+        if new_compact != self.compact:
+            self.compact = new_compact
+            self._apply_responsive_layout()
+            self._render_devices()
+            self._render_right()
+
+    def _apply_responsive_layout(self):
+        c = self.compact
+        if c:
+            self.root_box.padding = dp(8)
+            self.root_box.spacing = dp(6)
+            self.top_bar.orientation = "vertical"
+            self.top_bar.height = dp(92)
+            self.top_bar.padding = (dp(10), dp(8))
+            self.top_bar.spacing = dp(6)
+
+            self.my_lbl.size_hint = (1, None)
+            self.my_lbl.height = dp(34)
+
+            self.btn_row.size_hint = (1, None)
+            self.btn_row.height = dp(38)
+            self.btn_scan.text = "Scanează"
+            self.btn_scan.size_hint_x = 1.05
+            self.btn_scan.font_size = dp(12)
+            self.btn_share.text = "Share"
+            self.btn_share.size_hint_x = 0.85
+            self.btn_share.font_size = dp(12)
+            self.btn_perms.text = "Permisiuni"
+            self.btn_perms.size_hint_x = 1.15
+            self.btn_perms.font_size = dp(12)
+            self.btn_name.text = "Nume"
+            self.btn_name.size_hint_x = 0.75
+            self.btn_name.font_size = dp(12)
+
+            if self.m_tabs.parent is None:
+                self.root_box.add_widget(self.m_tabs, index=2)
+            self._update_mobile_tab_label()
+            self.left_panel.size_hint = (1, 1)
+            self.right_panel.size_hint = (1, 1)
+            self._sync_body_widgets()
+        else:
+            self.root_box.padding = dp(12)
+            self.root_box.spacing = dp(10)
+            self.top_bar.orientation = "horizontal"
+            self.top_bar.height = dp(58)
+            self.top_bar.padding = (dp(14), dp(8))
+            self.top_bar.spacing = dp(10)
+
+            self.my_lbl.size_hint = (1, 1)
+
+            self.btn_row.size_hint = (None, 1)
+            self.btn_row.width = dp(410)
+            self.btn_scan.text = "Scanează"
+            self.btn_scan.size_hint_x = None
+            self.btn_scan.width = dp(96)
+            self.btn_scan.font_size = dp(13.5)
+            self.btn_share.text = "Share-ul meu"
+            self.btn_share.size_hint_x = None
+            self.btn_share.width = dp(118)
+            self.btn_share.font_size = dp(13.5)
+            self.btn_perms.text = "Permisiuni"
+            self.btn_perms.size_hint_x = None
+            self.btn_perms.width = dp(104)
+            self.btn_perms.font_size = dp(13.5)
+            self.btn_name.text = "Nume"
+            self.btn_name.size_hint_x = None
+            self.btn_name.width = dp(70)
+            self.btn_name.font_size = dp(13.5)
+
+            if self.m_tabs.parent is not None:
+                self.root_box.remove_widget(self.m_tabs)
+            self.left_panel.size_hint = (0.33, 1)
+            self.right_panel.size_hint = (0.67, 1)
+            self._sync_body_widgets()
+
+    def _sync_body_widgets(self):
+        self.body_box.clear_widgets()
+        if self.compact:
+            if self.mobile_panel == "devices":
+                self.body_box.add_widget(self.left_panel)
+            else:
+                self.body_box.add_widget(self.right_panel)
+        else:
+            self.body_box.add_widget(self.left_panel)
+            self.body_box.add_widget(self.right_panel)
+
+    def _update_mobile_tab_label(self):
+        if self.right_mode == "share":
+            self.m_btn_right.text = "Share-ul meu"
+        elif self.right_mode == "perms":
+            self.m_btn_right.text = "Permisiuni"
+        else:
+            self.m_btn_right.text = "Dosare"
+
+    def switch_mobile_panel(self, panel):
+        self.mobile_panel = panel
+        self.m_btn_dev.set_bg(C_PRIMARY if panel == "devices" else C_MUTED_BTN)
+        self.m_btn_right.set_bg(C_PRIMARY if panel == "right" else C_MUTED_BTN)
+        if self.compact:
+            self._sync_body_widgets()
 
     def _my_header_text(self):
         return (
@@ -389,6 +519,8 @@ class TransferLocalApp(App):
     def _do_scan(self, *_):
         self.discovery.send_scan()
         self.set_idle_status("Se scanează rețeaua locală...")
+        if self.compact:
+            self.switch_mobile_panel("devices")
         Clock.schedule_once(lambda *_: self._render_devices(), 0.6)
 
     # ---------------- TRANSFER BAR ----------------
@@ -415,17 +547,20 @@ class TransferLocalApp(App):
                 eta_str = ""
                 if speed_bps > 0 and rem > 0:
                     sec = int(rem / speed_bps)
-                    eta_str = f"  •  ~{sec // 60}m {sec % 60}s" if sec >= 60 else f"  •  ~{sec}s"
-                self.tx_details.text = (
-                    f"Transferat: {format_size(done)}   |   "
-                    f"Rămas: {format_size(rem)}   |   "
-                    f"Total: {format_size(total)}   |   "
-                    f"{format_size(speed_bps)}/s{eta_str}"
-                )
+                    eta_str = f" • ~{sec // 60}m {sec % 60}s" if sec >= 60 else f" • ~{sec}s"
+                if self.compact:
+                    self.tx_details.text = f"{format_size(done)} / {format_size(total)} • {format_size(speed_bps)}/s{eta_str}"
+                else:
+                    self.tx_details.text = (
+                        f"Transferat: {format_size(done)}   |   "
+                        f"Rămas: {format_size(rem)}   |   "
+                        f"Total: {format_size(total)}   |   "
+                        f"{format_size(speed_bps)}/s{eta_str}"
+                    )
             else:
                 self.tx_pct.text = "..."
                 self.tx_bar.set_value(0.25, color)
-                self.tx_details.text = f"Transferat: {format_size(done)}   |   {format_size(speed_bps)}/s"
+                self.tx_details.text = f"Transferat: {format_size(done)} • {format_size(speed_bps)}/s"
         Clock.schedule_once(_upd)
 
     # ---------------- PANOU STANGA: DISPOZITIVE ----------------
@@ -452,17 +587,19 @@ class TransferLocalApp(App):
         self.dev_grid.clear_widgets()
         devices = self._get_all_devices_sorted()
         if not devices:
-            self.dev_grid.add_widget(Label(
-                text="Niciun alt dispozitiv găsit.\nDeschide aplicația și pe\ncelălalt aparat din Wi-Fi.",
-                color=C_MUTED, font_size=dp(12), halign="center",
-                size_hint_y=None, height=dp(80),
-            ))
+            empty = Label(
+                text="Niciun alt dispozitiv găsit.\nDeschide aplicația și pe celălalt aparat din Wi-Fi.",
+                color=C_MUTED, font_size=dp(12.5), halign="center", valign="middle",
+                size_hint_y=None, height=dp(90),
+            )
+            empty.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(12), None)))
+            self.dev_grid.add_widget(empty)
             return
 
         for d in devices:
             is_sel = (d["id"] == self.selected_device_id and self.right_mode == "device")
             bg = C_CARD_SEL if is_sel else C_CARD
-            card = RoundedBox(bg_color=bg, radius=10, size_hint_y=None, height=dp(58), padding=(dp(10), dp(6)), spacing=dp(6))
+            card = RoundedBox(bg_color=bg, radius=10, size_hint_y=None, height=dp(60), padding=(dp(10), dp(6)), spacing=dp(6))
 
             dot_col = "#22c55e" if d["online"] else "#64748b"
             status_txt = "Online" if d["online"] else "Offline"
@@ -470,6 +607,7 @@ class TransferLocalApp(App):
                 text=f"[color={dot_col}]●[/color] [b]{d['name']}[/b]\n"
                      f"[size=11sp][color=#94a3b8]{d.get('os','')} • {d.get('ip','')} • {status_txt}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             card.add_widget(lbl)
@@ -477,7 +615,7 @@ class TransferLocalApp(App):
             btn = FlatButton(
                 text=">" if not is_sel else "•",
                 bg_color=C_PRIMARY if d["online"] else C_MUTED_BTN,
-                size_hint_x=None, width=dp(36), bold=True,
+                size_hint_x=None, width=dp(40), bold=True,
             )
             btn.bind(on_release=lambda _, dev=d: self.select_device(dev))
             card.add_widget(btn)
@@ -489,7 +627,10 @@ class TransferLocalApp(App):
         self.remote_folder = None
         self.right_mode = "device"
         self._update_top_btns()
+        self._update_mobile_tab_label()
         self._render_devices()
+        if self.compact:
+            self.switch_mobile_panel("right")
         if not dev.get("online"):
             self._render_right_offline(dev)
             return
@@ -506,8 +647,11 @@ class TransferLocalApp(App):
     def set_right_mode(self, mode):
         self.right_mode = mode
         self._update_top_btns()
+        self._update_mobile_tab_label()
         self._render_devices()
         self._render_right()
+        if self.compact:
+            self.switch_mobile_panel("right")
 
     def _render_right(self):
         self.right_panel.clear_widgets()
@@ -518,52 +662,77 @@ class TransferLocalApp(App):
         elif self.selected_device_id and hasattr(self, "selected_device"):
             self._load_remote_view()
         else:
-            self.right_panel.add_widget(Label(
+            welcome = Label(
                 text="[b][size=16sp]Bine ai venit![/size][/b]\n\n"
-                     "[color=#94a3b8]• Alege un dispozitiv din stânga pentru a-i vedea dosarele.\n"
-                     "• Apasă [b]Share-ul meu[/b] ca să adaugi dosarele pe care le împarți.\n"
+                     "[color=#94a3b8]• Alege un dispozitiv pentru a-i vedea dosarele.\n"
+                     "• Apasă [b]Share[/b] ca să adaugi dosarele pe care le împarți.\n"
                      "• Apasă [b]Permisiuni[/b] ca să alegi exact cine la ce dosar are acces.[/color]",
                 markup=True, halign="center", valign="middle", color=C_TEXT,
-            ))
+            )
+            welcome.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(20), None)))
+            self.right_panel.add_widget(welcome)
 
     def _render_right_offline(self, dev):
         self.right_panel.clear_widgets()
-        self.right_panel.add_widget(Label(
+        lbl = Label(
             text=f"[b]{dev['name']}[/b] este momentan offline.\n\n"
                  f"[color=#94a3b8]Poți să-i configurezi permisiunile oricând din tab-ul [b]Permisiuni[/b].[/color]",
-            markup=True, halign="center", color=C_TEXT,
-        ))
+            markup=True, halign="center", valign="middle", color=C_TEXT,
+        )
+        lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(20), None)))
+        self.right_panel.add_widget(lbl)
 
     # ---------------- PANOU DREAPTA: DOSARE DISPOZITIV ----------------
     def _load_remote_view(self):
         dev = self.selected_device
         self.right_panel.clear_widgets()
 
-        hdr = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        if self.remote_folder is not None:
-            back = FlatButton(text="< Înapoi", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(86))
-            back.bind(on_release=self._remote_back)
-            hdr.add_widget(back)
-
         title_lbl = Label(
             text=f"[b]{dev['name']}[/b]", markup=True, font_size=dp(15),
             halign="left", valign="middle", color=C_TEXT,
+            shorten=True, shorten_from="right",
         )
         title_lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-        hdr.add_widget(title_lbl)
         self.remote_title_lbl = title_lbl
 
-        if self.remote_folder is not None:
-            _iid, _sub, _rn, perms = self.remote_folder
-            if perms.get("write"):
-                up = FlatButton(text="+ Trimite fișier", bg_color=C_OK, size_hint_x=None, width=dp(122), bold=True)
-                up.bind(on_release=lambda *_: self._open_file_chooser(False, self._do_upload))
-                hdr.add_widget(up)
+        if self.compact:
+            hdr = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(68), spacing=dp(6))
+            title_lbl.size_hint_y = None
+            title_lbl.height = dp(24)
+            hdr.add_widget(title_lbl)
 
-        ref = FlatButton(text="Reîncarcă", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(88))
-        ref.bind(on_release=lambda *_: self._load_remote_view())
-        hdr.add_widget(ref)
-        self.right_panel.add_widget(hdr)
+            act = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(6))
+            if self.remote_folder is not None:
+                back = FlatButton(text="< Înapoi", bg_color=C_MUTED_BTN, font_size=dp(12))
+                back.bind(on_release=self._remote_back)
+                act.add_widget(back)
+                _iid, _sub, _rn, perms = self.remote_folder
+                if perms.get("write"):
+                    up = FlatButton(text="+ Trimite", bg_color=C_OK, bold=True, font_size=dp(12))
+                    up.bind(on_release=lambda *_: self._open_file_chooser(False, self._do_upload))
+                    act.add_widget(up)
+            ref = FlatButton(text="Reîncarcă", bg_color=C_MUTED_BTN, font_size=dp(12))
+            ref.bind(on_release=lambda *_: self._load_remote_view())
+            act.add_widget(ref)
+            hdr.add_widget(act)
+            self.right_panel.add_widget(hdr)
+        else:
+            hdr = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+            if self.remote_folder is not None:
+                back = FlatButton(text="< Înapoi", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(86))
+                back.bind(on_release=self._remote_back)
+                hdr.add_widget(back)
+            hdr.add_widget(title_lbl)
+            if self.remote_folder is not None:
+                _iid, _sub, _rn, perms = self.remote_folder
+                if perms.get("write"):
+                    up = FlatButton(text="+ Trimite fișier", bg_color=C_OK, size_hint_x=None, width=dp(122), bold=True)
+                    up.bind(on_release=lambda *_: self._open_file_chooser(False, self._do_upload))
+                    hdr.add_widget(up)
+            ref = FlatButton(text="Reîncarcă", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(88))
+            ref.bind(on_release=lambda *_: self._load_remote_view())
+            hdr.add_widget(ref)
+            self.right_panel.add_widget(hdr)
 
         scroll = ScrollView()
         self.remote_grid = GridLayout(cols=1, spacing=dp(6), size_hint_y=None)
@@ -590,7 +759,9 @@ class TransferLocalApp(App):
 
     def _show_remote_error(self, msg):
         self.remote_grid.clear_widgets()
-        self.remote_grid.add_widget(Label(text=msg, color=C_WARN, halign="center", size_hint_y=None, height=dp(70)))
+        lbl = Label(text=msg, color=C_WARN, halign="center", valign="middle", size_hint_y=None, height=dp(70))
+        lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(16), None)))
+        self.remote_grid.add_widget(lbl)
 
     def _perm_badges_text(self, perms):
         parts = []
@@ -614,43 +785,83 @@ class TransferLocalApp(App):
         for it in items:
             perms = it["perms"]
             has_acc = it["has_access"]
-            card = RoundedBox(bg_color=C_CARD if has_acc else C_CARD_LOCK, radius=10, size_hint_y=None, height=dp(64), padding=(dp(12), dp(8)), spacing=dp(8))
             icon = "[DIR]" if it["is_dir"] else "[FILE]"
             name_col = "#f1f5f9" if has_acc else "#64748b"
             lbl = Label(
                 text=f"[color={name_col}][b]{icon} {it['name']}[/b][/color]  [size=11sp][color=#94a3b8]{it['size']}[/color][/size]\n"
                      f"[size=11sp]{self._perm_badges_text(perms)}[/size]",
                 markup=True, halign="left", valign="middle",
+                shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-            card.add_widget(lbl)
 
-            if it["is_dir"]:
-                if perms.get("read"):
-                    ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, size_hint_x=None, width=dp(88), bold=True)
-                    ob.bind(on_release=lambda _, i=it: self._enter_folder(i["id"], "", i["name"], i["perms"]))
-                    card.add_widget(ob)
-                elif perms.get("write"):
-                    up = FlatButton(text="Trimite", bg_color=C_OK, size_hint_x=None, width=dp(80), bold=True)
-                    up.bind(on_release=lambda _, i=it: self._upload_to_root(i["id"], i["name"]))
-                    card.add_widget(up)
-                if perms.get("transfer"):
-                    zb = FlatButton(text="ZIP", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(52))
-                    zb.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", f"{i['name']}.zip"))
-                    card.add_widget(zb)
+            if self.compact:
+                card = RoundedBox(
+                    bg_color=C_CARD if has_acc else C_CARD_LOCK, radius=10,
+                    orientation="vertical", size_hint_y=None, height=dp(90),
+                    padding=(dp(10), dp(8)), spacing=dp(6),
+                )
+                lbl.size_hint_y = None
+                lbl.height = dp(34)
+                card.add_widget(lbl)
+                row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(6))
+                if it["is_dir"]:
+                    if perms.get("read"):
+                        ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, bold=True, font_size=dp(12))
+                        ob.bind(on_release=lambda _, i=it: self._enter_folder(i["id"], "", i["name"], i["perms"]))
+                        row.add_widget(ob)
+                    elif perms.get("write"):
+                        up = FlatButton(text="Trimite", bg_color=C_OK, bold=True, font_size=dp(12))
+                        up.bind(on_release=lambda _, i=it: self._upload_to_root(i["id"], i["name"]))
+                        row.add_widget(up)
+                    if perms.get("transfer"):
+                        zb = FlatButton(text="ZIP", bg_color=C_MUTED_BTN, size_hint_x=0.5, font_size=dp(12))
+                        zb.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", f"{i['name']}.zip"))
+                        row.add_widget(zb)
+                else:
+                    if perms.get("read"):
+                        rb = FlatButton(text="Rulează", bg_color=C_OK, bold=True, font_size=dp(12))
+                        rb.bind(on_release=lambda _, i=it: self._do_run(i["id"], "", i["name"]))
+                        row.add_widget(rb)
+                    if perms.get("transfer"):
+                        db = FlatButton(text="Descarcă", bg_color=C_PRIMARY, font_size=dp(12))
+                        db.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", i["name"]))
+                        row.add_widget(db)
+                if not has_acc:
+                    lk = FlatButton(text="Blocat", bg_color=(0.25, 0.16, 0.18, 1), font_size=dp(12))
+                    row.add_widget(lk)
+                card.add_widget(row)
             else:
-                if perms.get("read"):
-                    rb = FlatButton(text="Rulează", bg_color=C_OK, size_hint_x=None, width=dp(78), bold=True)
-                    rb.bind(on_release=lambda _, i=it: self._do_run(i["id"], "", i["name"]))
-                    card.add_widget(rb)
-                if perms.get("transfer"):
-                    db = FlatButton(text="Descarcă", bg_color=C_PRIMARY, size_hint_x=None, width=dp(82))
-                    db.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", i["name"]))
-                    card.add_widget(db)
-
-            if not has_acc:
-                lk = FlatButton(text="Blocat", bg_color=(0.25, 0.16, 0.18, 1), size_hint_x=None, width=dp(74))
-                card.add_widget(lk)
+                card = RoundedBox(
+                    bg_color=C_CARD if has_acc else C_CARD_LOCK, radius=10,
+                    size_hint_y=None, height=dp(64), padding=(dp(12), dp(8)), spacing=dp(8),
+                )
+                card.add_widget(lbl)
+                if it["is_dir"]:
+                    if perms.get("read"):
+                        ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, size_hint_x=None, width=dp(88), bold=True)
+                        ob.bind(on_release=lambda _, i=it: self._enter_folder(i["id"], "", i["name"], i["perms"]))
+                        card.add_widget(ob)
+                    elif perms.get("write"):
+                        up = FlatButton(text="Trimite", bg_color=C_OK, size_hint_x=None, width=dp(80), bold=True)
+                        up.bind(on_release=lambda _, i=it: self._upload_to_root(i["id"], i["name"]))
+                        card.add_widget(up)
+                    if perms.get("transfer"):
+                        zb = FlatButton(text="ZIP", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(52))
+                        zb.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", f"{i['name']}.zip"))
+                        card.add_widget(zb)
+                else:
+                    if perms.get("read"):
+                        rb = FlatButton(text="Rulează", bg_color=C_OK, size_hint_x=None, width=dp(78), bold=True)
+                        rb.bind(on_release=lambda _, i=it: self._do_run(i["id"], "", i["name"]))
+                        card.add_widget(rb)
+                    if perms.get("transfer"):
+                        db = FlatButton(text="Descarcă", bg_color=C_PRIMARY, size_hint_x=None, width=dp(82))
+                        db.bind(on_release=lambda _, i=it: self._do_download(i["id"], "", i["name"]))
+                        card.add_widget(db)
+                if not has_acc:
+                    lk = FlatButton(text="Blocat", bg_color=(0.25, 0.16, 0.18, 1), size_hint_x=None, width=dp(74))
+                    card.add_widget(lk)
 
             self.remote_grid.add_widget(card)
 
@@ -684,33 +895,59 @@ class TransferLocalApp(App):
             return
 
         for e in entries:
-            card = RoundedBox(bg_color=C_CARD, radius=9, size_hint_y=None, height=dp(54), padding=(dp(12), dp(6)), spacing=dp(6))
             icon = "[DIR]" if e["is_dir"] else "[FILE]"
             lbl = Label(
                 text=f"[b]{icon} {e['name']}[/b]\n[size=11sp][color=#94a3b8]{e['size']}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-            card.add_widget(lbl)
 
-            if e["is_dir"]:
-                ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, size_hint_x=None, width=dp(86), bold=True)
-                ob.bind(on_release=lambda _, ent=e: self._enter_folder(iid, ent["rel"], rn, perms))
-                card.add_widget(ob)
+            if self.compact:
+                card = RoundedBox(
+                    bg_color=C_CARD, radius=9, orientation="vertical",
+                    size_hint_y=None, height=dp(84), padding=(dp(10), dp(6)), spacing=dp(6),
+                )
+                lbl.size_hint_y = None
+                lbl.height = dp(34)
+                card.add_widget(lbl)
+                row = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(6))
+                if e["is_dir"]:
+                    ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, bold=True, font_size=dp(12))
+                    ob.bind(on_release=lambda _, ent=e: self._enter_folder(iid, ent["rel"], rn, perms))
+                    row.add_widget(ob)
+                else:
+                    rb = FlatButton(text="Rulează", bg_color=C_OK, bold=True, font_size=dp(12))
+                    rb.bind(on_release=lambda _, ent=e: self._do_run(iid, ent["rel"], ent["name"]))
+                    row.add_widget(rb)
+                    if perms.get("transfer"):
+                        db = FlatButton(text="Descarcă", bg_color=C_PRIMARY, font_size=dp(12))
+                        db.bind(on_release=lambda _, ent=e: self._do_download(iid, ent["rel"], ent["name"]))
+                        row.add_widget(db)
+                    if perms.get("write"):
+                        xb = FlatButton(text="X", bg_color=C_DANGER, size_hint_x=None, width=dp(40), font_size=dp(12))
+                        xb.bind(on_release=lambda _, ent=e: self._do_delete(iid, ent["rel"], ent["name"]))
+                        row.add_widget(xb)
+                card.add_widget(row)
             else:
-                rb = FlatButton(text="Rulează", bg_color=C_OK, size_hint_x=None, width=dp(76), bold=True)
-                rb.bind(on_release=lambda _, ent=e: self._do_run(iid, ent["rel"], ent["name"]))
-                card.add_widget(rb)
-
-                if perms.get("transfer"):
-                    db = FlatButton(text="Desc.", bg_color=C_PRIMARY, size_hint_x=None, width=dp(62))
-                    db.bind(on_release=lambda _, ent=e: self._do_download(iid, ent["rel"], ent["name"]))
-                    card.add_widget(db)
-
-                if perms.get("write"):
-                    xb = FlatButton(text="X", bg_color=C_DANGER, size_hint_x=None, width=dp(36))
-                    xb.bind(on_release=lambda _, ent=e: self._do_delete(iid, ent["rel"], ent["name"]))
-                    card.add_widget(xb)
+                card = RoundedBox(bg_color=C_CARD, radius=9, size_hint_y=None, height=dp(54), padding=(dp(12), dp(6)), spacing=dp(6))
+                card.add_widget(lbl)
+                if e["is_dir"]:
+                    ob = FlatButton(text="Deschide", bg_color=C_PRIMARY, size_hint_x=None, width=dp(86), bold=True)
+                    ob.bind(on_release=lambda _, ent=e: self._enter_folder(iid, ent["rel"], rn, perms))
+                    card.add_widget(ob)
+                else:
+                    rb = FlatButton(text="Rulează", bg_color=C_OK, size_hint_x=None, width=dp(76), bold=True)
+                    rb.bind(on_release=lambda _, ent=e: self._do_run(iid, ent["rel"], ent["name"]))
+                    card.add_widget(rb)
+                    if perms.get("transfer"):
+                        db = FlatButton(text="Desc.", bg_color=C_PRIMARY, size_hint_x=None, width=dp(62))
+                        db.bind(on_release=lambda _, ent=e: self._do_download(iid, ent["rel"], ent["name"]))
+                        card.add_widget(db)
+                    if perms.get("write"):
+                        xb = FlatButton(text="X", bg_color=C_DANGER, size_hint_x=None, width=dp(36))
+                        xb.bind(on_release=lambda _, ent=e: self._do_delete(iid, ent["rel"], ent["name"]))
+                        card.add_widget(xb)
 
             self.remote_grid.add_widget(card)
 
@@ -795,18 +1032,35 @@ class TransferLocalApp(App):
 
     # ---------------- PANOU DREAPTA: SHARE-UL MEU ----------------
     def _build_share_view(self):
-        hdr = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-        lbl = Label(text="[b]Dosarele și fișierele mele la share[/b]", markup=True, font_size=dp(15), halign="left", valign="middle", color=C_TEXT)
+        lbl = Label(
+            text="[b]Dosarele și fișierele mele la share[/b]",
+            markup=True, font_size=dp(15), halign="left", valign="middle", color=C_TEXT,
+        )
         lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-        hdr.add_widget(lbl)
 
-        bd = FlatButton(text="+ Adaugă dosar", bg_color=C_PRIMARY, size_hint_x=None, width=dp(120), bold=True)
-        bd.bind(on_release=lambda *_: self._open_file_chooser(True, self._add_shares))
-        hdr.add_widget(bd)
-
-        bf = FlatButton(text="+ Adaugă fișier", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(116), bold=True)
-        bf.bind(on_release=lambda *_: self._open_file_chooser(False, self._add_shares))
-        hdr.add_widget(bf)
+        if self.compact:
+            hdr = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(68), spacing=dp(6))
+            lbl.size_hint_y = None
+            lbl.height = dp(24)
+            lbl.shorten = True
+            hdr.add_widget(lbl)
+            row = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(6))
+            bd = FlatButton(text="+ Adaugă dosar", bg_color=C_PRIMARY, bold=True, font_size=dp(12))
+            bd.bind(on_release=lambda *_: self._open_file_chooser(True, self._add_shares))
+            bf = FlatButton(text="+ Adaugă fișier", bg_color=C_MUTED_BTN, bold=True, font_size=dp(12))
+            bf.bind(on_release=lambda *_: self._open_file_chooser(False, self._add_shares))
+            row.add_widget(bd)
+            row.add_widget(bf)
+            hdr.add_widget(row)
+        else:
+            hdr = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+            hdr.add_widget(lbl)
+            bd = FlatButton(text="+ Adaugă dosar", bg_color=C_PRIMARY, size_hint_x=None, width=dp(120), bold=True)
+            bd.bind(on_release=lambda *_: self._open_file_chooser(True, self._add_shares))
+            hdr.add_widget(bd)
+            bf = FlatButton(text="+ Adaugă fișier", bg_color=C_MUTED_BTN, size_hint_x=None, width=dp(116), bold=True)
+            bf.bind(on_release=lambda *_: self._open_file_chooser(False, self._add_shares))
+            hdr.add_widget(bf)
         self.right_panel.add_widget(hdr)
 
         scroll = ScrollView()
@@ -817,17 +1071,18 @@ class TransferLocalApp(App):
 
         items = self.cfg.list_shares(include_received=True)
         for it in items:
-            card = RoundedBox(bg_color=C_CARD, radius=9, size_hint_y=None, height=dp(56), padding=(dp(12), dp(6)), spacing=dp(8))
+            card = RoundedBox(bg_color=C_CARD, radius=9, size_hint_y=None, height=dp(58), padding=(dp(12), dp(6)), spacing=dp(8))
             tag = "[DIR]" if it["is_dir"] else "[FILE]"
             extra = " (implicit)" if it["system"] else ""
             t = Label(
                 text=f"[b]{tag} {it['name']}{extra}[/b]\n[size=11sp][color=#94a3b8]{it['size']}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
             )
             t.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             card.add_widget(t)
             if not it["system"]:
-                rm = FlatButton(text="Scoate", bg_color=C_DANGER, size_hint_x=None, width=dp(76))
+                rm = FlatButton(text="Scoate", bg_color=C_DANGER, size_hint_x=None, width=dp(72), font_size=dp(12))
                 rm.bind(on_release=lambda _, iid=it["id"]: self._remove_share(iid))
                 card.add_widget(rm)
             grid.add_widget(card)
@@ -849,26 +1104,38 @@ class TransferLocalApp(App):
         hdr = Label(
             text="[b]Permisiuni pe dispozitiv și pe dosar[/b]\n"
                  "[size=11sp][color=#94a3b8]Alege un dispozitiv, apoi bifează la ce dosare are acces (Citire / Transfer / Scriere).[/color][/size]",
-            markup=True, halign="left", valign="middle", size_hint_y=None, height=dp(38), color=C_TEXT,
+            markup=True, halign="left", valign="top", size_hint_y=None, color=C_TEXT,
         )
-        hdr.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+        hdr.bind(
+            width=lambda i, v: setattr(i, "text_size", (v, None)),
+            texture_size=lambda i, v: setattr(i, "height", v[1] + dp(6)),
+        )
         self.right_panel.add_widget(hdr)
 
         if not devices:
-            self.right_panel.add_widget(Label(text="Nu există dispozitive detectate încă.", color=C_MUTED))
+            empty = Label(text="Nu există dispozitive detectate încă.", color=C_MUTED, halign="center", valign="middle")
+            empty.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(16), None)))
+            self.right_panel.add_widget(empty)
             return
 
         if not hasattr(self, "perm_dev_id") or not any(d["id"] == self.perm_dev_id for d in devices):
             self.perm_dev_id = devices[0]["id"]
 
-        # Selector rapid dispozitiv (orizontal)
-        dev_bar = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(6))
-        for d in devices[:6]:
+        # Selector rapid dispozitiv (cu scroll orizontal ca sa nu se inghesuie)
+        dev_scroll = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(40), bar_width=0)
+        dev_bar = GridLayout(rows=1, spacing=dp(6), size_hint=(None, 1))
+        dev_bar.bind(minimum_width=dev_bar.setter("width"))
+        for d in devices:
             sel = (d["id"] == self.perm_dev_id)
-            b = FlatButton(text=d["name"], bg_color=C_PRIMARY if sel else C_MUTED_BTN, bold=sel)
+            b = FlatButton(
+                text=d["name"], bg_color=C_PRIMARY if sel else C_MUTED_BTN, bold=sel,
+                size_hint_x=None, width=max(dp(96), dp(len(d["name"]) * 8 + 24)),
+                font_size=dp(12.5),
+            )
             b.bind(on_release=lambda _, did=d["id"]: self._select_perm_dev(did))
             dev_bar.add_widget(b)
-        self.right_panel.add_widget(dev_bar)
+        dev_scroll.add_widget(dev_bar)
+        self.right_panel.add_widget(dev_scroll)
 
         scroll = ScrollView()
         grid = GridLayout(cols=1, spacing=dp(8), size_hint_y=None)
@@ -879,33 +1146,60 @@ class TransferLocalApp(App):
         shares = self.cfg.list_shares(include_received=True)
         for s in shares:
             p = self.cfg.get_folder_permissions(self.perm_dev_id, s["id"])
-            card = RoundedBox(bg_color=C_CARD, radius=10, size_hint_y=None, height=dp(58), padding=(dp(12), dp(8)), spacing=dp(6))
             tag = "[DIR]" if s["is_dir"] else "[FILE]"
             lbl = Label(
                 text=f"[b]{tag} {s['name']}[/b]", markup=True,
                 halign="left", valign="middle", color=C_TEXT,
+                shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-            card.add_widget(lbl)
-
-            for key, title in [("read", "Citire"), ("transfer", "Transfer"), ("write", "Scriere")]:
-                is_on = p[key]
-                tb = FlatToggle(
-                    text=title, state="down" if is_on else "normal",
-                    on_color=C_OK, off_color=C_MUTED_BTN,
-                    size_hint_x=None, width=dp(74), bold=True,
-                )
-                tb.bind(on_release=lambda inst, sid=s["id"], pk=key: self.cfg.set_folder_permission(self.perm_dev_id, sid, pk, inst.state == "down"))
-                card.add_widget(tb)
-
             all_on = p["read"] and p["transfer"] and p["write"]
-            ab = FlatButton(
-                text="Nimic" if all_on else "Tot",
-                bg_color=C_DANGER if all_on else C_PRIMARY,
-                size_hint_x=None, width=dp(56),
-            )
-            ab.bind(on_release=lambda _, sid=s["id"], nxt=not all_on: self._toggle_all_folder_perms(sid, nxt))
-            card.add_widget(ab)
+
+            if self.compact:
+                card = RoundedBox(
+                    bg_color=C_CARD, radius=10, orientation="vertical",
+                    size_hint_y=None, height=dp(84), padding=(dp(10), dp(8)), spacing=dp(6),
+                )
+                lbl.size_hint_y = None
+                lbl.height = dp(24)
+                card.add_widget(lbl)
+
+                trow = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(5))
+                for key, title in [("read", "Citire"), ("transfer", "Transfer"), ("write", "Scriere")]:
+                    tb = FlatToggle(
+                        text=title, state="down" if p[key] else "normal",
+                        on_color=C_OK, off_color=C_MUTED_BTN,
+                        bold=True, font_size=dp(11.5),
+                    )
+                    tb.bind(on_release=lambda inst, sid=s["id"], pk=key: self.cfg.set_folder_permission(self.perm_dev_id, sid, pk, inst.state == "down"))
+                    trow.add_widget(tb)
+                ab = FlatButton(
+                    text="Nimic" if all_on else "Tot",
+                    bg_color=C_DANGER if all_on else C_PRIMARY,
+                    size_hint_x=0.75, font_size=dp(11.5),
+                )
+                ab.bind(on_release=lambda _, sid=s["id"], nxt=not all_on: self._toggle_all_folder_perms(sid, nxt))
+                trow.add_widget(ab)
+                card.add_widget(trow)
+            else:
+                card = RoundedBox(bg_color=C_CARD, radius=10, size_hint_y=None, height=dp(58), padding=(dp(12), dp(8)), spacing=dp(6))
+                card.add_widget(lbl)
+                for key, title in [("read", "Citire"), ("transfer", "Transfer"), ("write", "Scriere")]:
+                    tb = FlatToggle(
+                        text=title, state="down" if p[key] else "normal",
+                        on_color=C_OK, off_color=C_MUTED_BTN,
+                        size_hint_x=None, width=dp(74), bold=True,
+                    )
+                    tb.bind(on_release=lambda inst, sid=s["id"], pk=key: self.cfg.set_folder_permission(self.perm_dev_id, sid, pk, inst.state == "down"))
+                    card.add_widget(tb)
+                ab = FlatButton(
+                    text="Nimic" if all_on else "Tot",
+                    bg_color=C_DANGER if all_on else C_PRIMARY,
+                    size_hint_x=None, width=dp(56),
+                )
+                ab.bind(on_release=lambda _, sid=s["id"], nxt=not all_on: self._toggle_all_folder_perms(sid, nxt))
+                card.add_widget(ab)
+
             grid.add_widget(card)
 
     def _select_perm_dev(self, did):
@@ -923,7 +1217,8 @@ class TransferLocalApp(App):
         box.add_widget(ti)
         btn = FlatButton(text="Salvează", bg_color=C_PRIMARY, size_hint_y=None, height=dp(42), bold=True)
         box.add_widget(btn)
-        pop = Popup(title="Numele acestui dispozitiv", content=box, size_hint=(None, None), size=(dp(360), dp(170)))
+        pop_w = min(Window.width * 0.92, dp(360))
+        pop = Popup(title="Numele acestui dispozitiv", content=box, size_hint=(None, None), size=(pop_w, dp(170)))
 
         def save(*_):
             self.cfg.set_device_name(ti.text)
@@ -946,7 +1241,8 @@ class TransferLocalApp(App):
         btns.add_widget(cb)
         btns.add_widget(ob)
         box.add_widget(btns)
-        pop = Popup(title="Alege un dosar" if dirselect else "Alege fișiere", content=box, size_hint=(0.88, 0.85))
+        sh = (0.95, 0.88) if self.compact else (0.88, 0.85)
+        pop = Popup(title="Alege un dosar" if dirselect else "Alege fișiere", content=box, size_hint=sh)
         cb.bind(on_release=pop.dismiss)
 
         def ok(*_):
