@@ -4,6 +4,9 @@ import sys
 if sys.platform.startswith("win"):
     os.environ.setdefault("KIVY_GL_BACKEND", "angle_sdl2")
 
+from kivy.config import Config
+Config.set("input", "mouse", "mouse,disable_multitouch")
+
 import time
 import uuid
 import shutil
@@ -20,6 +23,7 @@ from kivy.core.window import Window
 from kivy.graphics import Color, RoundedRectangle, Line
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
+from kivy.uix.stacklayout import StackLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 from kivy.uix.image import Image
@@ -37,7 +41,7 @@ from client import PeerClient
 
 API_PORT = 5000
 APP_TITLE = "Transfer Local LAN"
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 LOCAL_DEV_ID = "__local__"
 AUTHOR_LINE = "Aplicație creată și dezvoltată de GOP Ovidiu"
 CONTACT_LINE = "Nr. Telefon/WhatsApp: +40 766 517 650"
@@ -48,30 +52,102 @@ def resource_path(rel_path):
     return os.path.join(base, rel_path)
 
 
-if kivy_platform not in ("android", "ios"):
+IS_TOUCH = kivy_platform in ("android", "ios")
+
+def fsz(size):
+    """Mareste usor scrisul pe telefon si tableta."""
+    return dp(size + (2.5 if IS_TOUCH else 0.0))
+
+def hsz(size):
+    """Mareste usor inaltimea butoanelor/randurilor pe telefon si tableta."""
+    return dp(size + (10.0 if IS_TOUCH else 0.0))
+
+if not IS_TOUCH:
     Window.size = (1060, 700)
-    Window.minimum_width = 760
-    Window.minimum_height = 520
+    Window.minimum_width = 640
+    Window.minimum_height = 480
 
-# Paleta prietenoasa stil Windows 11 Explorer (Light)
-C_BG = (0.94, 0.95, 0.97, 1)         # #F0F2F7 fundal fereastra
-C_PANEL = (1.0, 1.0, 1.0, 1)         # #FFFFFF panouri
-C_PANEL_ALT = (0.97, 0.98, 0.99, 1)  # #F7F9FC bara de unelte / sidebar
-C_BORDER = (0.84, 0.87, 0.91, 1)     # #D6DEE8 contur discret
-C_ROW = (1.0, 1.0, 1.0, 1)
-C_ROW_SEL = (0.86, 0.93, 1.0, 1)     # #DBEDFF selectie Windows
-C_ROW_LOCK = (0.96, 0.96, 0.97, 1)
-C_PRIMARY = (0.0, 0.40, 0.75, 1)     # #0067C0 albastru Windows
-C_OK = (0.09, 0.56, 0.30, 1)         # #178F4D verde
-C_WARN = (0.78, 0.45, 0.04, 1)       # #C7730A portocaliu
-C_DANGER = (0.77, 0.17, 0.17, 1)     # #C42B2B rosu
-C_BTN = (0.93, 0.94, 0.96, 1)        # #EDEFF5 buton standard
-C_BTN_TEXT = (0.12, 0.14, 0.18, 1)
-C_TEXT = (0.11, 0.13, 0.17, 1)       # #1C212B text principal
-C_MUTED = (0.38, 0.43, 0.50, 1)      # #616E80 text secundar
-C_WHITE = (1.0, 1.0, 1.0, 1)
+THEMES = {
+    "light": {
+        "C_BG": (0.94, 0.95, 0.97, 1),
+        "C_PANEL": (1.0, 1.0, 1.0, 1),
+        "C_PANEL_ALT": (0.97, 0.98, 0.99, 1),
+        "C_BORDER": (0.84, 0.87, 0.91, 1),
+        "C_ROW": (1.0, 1.0, 1.0, 1),
+        "C_ROW_SEL": (0.86, 0.93, 1.0, 1),
+        "C_ROW_LOCK": (0.96, 0.96, 0.97, 1),
+        "C_PRIMARY": (0.0, 0.40, 0.75, 1),
+        "C_OK": (0.09, 0.56, 0.30, 1),
+        "C_WARN": (0.78, 0.45, 0.04, 1),
+        "C_DANGER": (0.77, 0.17, 0.17, 1),
+        "C_BTN": (0.93, 0.94, 0.96, 1),
+        "C_BTN_TEXT": (0.12, 0.14, 0.18, 1),
+        "C_TEXT": (0.11, 0.13, 0.17, 1),
+        "C_MUTED": (0.38, 0.43, 0.50, 1),
+        "C_WHITE": (1.0, 1.0, 1.0, 1),
+        "HEX_ACCENT": "#0067C0",
+        "HEX_MUTED": "#616E80",
+        "HEX_DIR": "#C7730A",
+        "HEX_FILE": "#0067C0",
+    },
+    "dark": {
+        "C_BG": (0.07, 0.08, 0.11, 1),
+        "C_PANEL": (0.11, 0.13, 0.17, 1),
+        "C_PANEL_ALT": (0.14, 0.16, 0.21, 1),
+        "C_BORDER": (0.24, 0.27, 0.34, 1),
+        "C_ROW": (0.12, 0.14, 0.19, 1),
+        "C_ROW_SEL": (0.16, 0.28, 0.44, 1),
+        "C_ROW_LOCK": (0.10, 0.11, 0.15, 1),
+        "C_PRIMARY": (0.12, 0.53, 0.88, 1),
+        "C_OK": (0.12, 0.64, 0.36, 1),
+        "C_WARN": (0.85, 0.52, 0.08, 1),
+        "C_DANGER": (0.84, 0.24, 0.24, 1),
+        "C_BTN": (0.20, 0.23, 0.29, 1),
+        "C_BTN_TEXT": (0.94, 0.95, 0.98, 1),
+        "C_TEXT": (0.94, 0.95, 0.98, 1),
+        "C_MUTED": (0.64, 0.69, 0.77, 1),
+        "C_WHITE": (1.0, 1.0, 1.0, 1),
+        "HEX_ACCENT": "#4DA3FF",
+        "HEX_MUTED": "#A3B0C4",
+        "HEX_DIR": "#F5A623",
+        "HEX_FILE": "#4DA3FF",
+    },
+}
 
-Window.clearcolor = C_BG
+CURRENT_THEME = "light"
+C_BG = C_PANEL = C_PANEL_ALT = C_BORDER = C_ROW = C_ROW_SEL = C_ROW_LOCK = None
+C_PRIMARY = C_OK = C_WARN = C_DANGER = C_BTN = C_BTN_TEXT = C_TEXT = C_MUTED = C_WHITE = None
+HEX_ACCENT = HEX_MUTED = HEX_DIR = HEX_FILE = ""
+
+def apply_palette(theme_name="light"):
+    global CURRENT_THEME, C_BG, C_PANEL, C_PANEL_ALT, C_BORDER, C_ROW, C_ROW_SEL, C_ROW_LOCK
+    global C_PRIMARY, C_OK, C_WARN, C_DANGER, C_BTN, C_BTN_TEXT, C_TEXT, C_MUTED, C_WHITE
+    global HEX_ACCENT, HEX_MUTED, HEX_DIR, HEX_FILE
+    CURRENT_THEME = "dark" if theme_name == "dark" else "light"
+    p = THEMES[CURRENT_THEME]
+    C_BG = p["C_BG"]
+    C_PANEL = p["C_PANEL"]
+    C_PANEL_ALT = p["C_PANEL_ALT"]
+    C_BORDER = p["C_BORDER"]
+    C_ROW = p["C_ROW"]
+    C_ROW_SEL = p["C_ROW_SEL"]
+    C_ROW_LOCK = p["C_ROW_LOCK"]
+    C_PRIMARY = p["C_PRIMARY"]
+    C_OK = p["C_OK"]
+    C_WARN = p["C_WARN"]
+    C_DANGER = p["C_DANGER"]
+    C_BTN = p["C_BTN"]
+    C_BTN_TEXT = p["C_BTN_TEXT"]
+    C_TEXT = p["C_TEXT"]
+    C_MUTED = p["C_MUTED"]
+    C_WHITE = p["C_WHITE"]
+    HEX_ACCENT = p["HEX_ACCENT"]
+    HEX_MUTED = p["HEX_MUTED"]
+    HEX_DIR = p["HEX_DIR"]
+    HEX_FILE = p["HEX_FILE"]
+    Window.clearcolor = C_BG
+
+apply_palette("light")
 
 STREAMABLE_EXTS = {
     ".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v",
@@ -83,8 +159,10 @@ STREAMABLE_EXTS = {
 
 # ---------------- WIDGETE STIL WINDOWS ----------------
 class RoundedBox(BoxLayout):
-    def __init__(self, bg_color=C_PANEL, border_color=None, radius=8, **kwargs):
+    def __init__(self, bg_color=None, border_color=None, radius=8, **kwargs):
         super().__init__(**kwargs)
+        if bg_color is None:
+            bg_color = C_PANEL
         self._bg_color = bg_color
         self._border_color = border_color
         self._radius = [dp(radius)] * 4
@@ -109,13 +187,21 @@ class RoundedBox(BoxLayout):
         self._bg_color = color
         self._color_instr.rgba = color
 
+    def set_border(self, color):
+        if self._bc and color is not None:
+            self._bc.rgba = color
+
 
 class ClickableRow(ButtonBehavior, RoundedBox):
     pass
 
 
 class FlatButton(Button):
-    def __init__(self, bg_color=C_BTN, text_color=None, border_color=C_BORDER, radius=6, **kwargs):
+    def __init__(self, bg_color=None, text_color=None, border_color='__DEFAULT__', radius=6, **kwargs):
+        if bg_color is None:
+            bg_color = C_BTN
+        if border_color == '__DEFAULT__':
+            border_color = C_BORDER
         kwargs.setdefault("background_normal", "")
         kwargs.setdefault("background_down", "")
         kwargs.setdefault("background_color", (0, 0, 0, 0))
@@ -145,8 +231,8 @@ class FlatButton(Button):
     def _upd_state(self, *_):
         r, g, b, a = self._bg_color
         if self.disabled:
-            self._c.rgba = (0.94, 0.94, 0.95, 0.8)
-            self.opacity = 0.5
+            self._c.rgba = C_BTN
+            self.opacity = 0.42
         else:
             self.opacity = 1.0
             if self.state == "down":
@@ -164,7 +250,11 @@ class FlatButton(Button):
 
 
 class FlatToggle(ToggleButton):
-    def __init__(self, on_color=C_OK, off_color=C_BTN, radius=6, **kwargs):
+    def __init__(self, on_color=None, off_color=None, radius=6, **kwargs):
+        if on_color is None:
+            on_color = C_OK
+        if off_color is None:
+            off_color = C_BTN
         kwargs.setdefault("background_normal", "")
         kwargs.setdefault("background_down", "")
         kwargs.setdefault("background_color", (0, 0, 0, 0))
@@ -221,9 +311,10 @@ def make_light_popup(title, content, size_hint=(None, None), size=None):
     kw = {
         "title": title,
         "title_color": C_TEXT,
+        "title_size": fsz(14),
         "separator_color": C_PRIMARY,
         "background": "",
-        "background_color": (0.96, 0.97, 0.98, 1),
+        "background_color": C_PANEL_ALT,
         "content": wrapper,
         "size_hint": size_hint,
     }
@@ -582,6 +673,7 @@ class TransferLocalApp(App):
 
         data_dir = os.path.join(self.user_data_dir, "TransferLocalLAN_v3")
         self.cfg = ConfigManager(data_dir, os_name=self.os_name)
+        apply_palette(getattr(self.cfg, "theme", "light"))
 
         self.server_thread = None
         self.discovery = NetworkDiscovery(
@@ -639,10 +731,13 @@ class TransferLocalApp(App):
         self.btn_name = FlatButton(text="Nume", bg_color=C_BTN)
         self.btn_name.bind(on_release=self.popup_rename)
 
+        self.btn_theme = FlatButton(text="Mod Negru" if CURRENT_THEME == "light" else "Mod Alb", bg_color=C_BTN)
+        self.btn_theme.bind(on_release=self.toggle_theme)
+
         self.btn_about = FlatButton(text="Despre", bg_color=C_BTN)
         self.btn_about.bind(on_release=self.popup_about)
 
-        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_about):
+        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_about):
             self.btn_row.add_widget(b)
 
         self.top_bar.add_widget(self.brand_row)
@@ -667,13 +762,13 @@ class TransferLocalApp(App):
             bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=8,
             orientation="vertical", padding=dp(8), spacing=dp(6),
         )
-        left_hdr = Label(
+        self.left_hdr = Label(
             text="[b]Rețea locală[/b]", markup=True,
             font_size=dp(13.5), color=C_TEXT, size_hint_y=None, height=dp(24),
             halign="left", valign="middle",
         )
-        left_hdr.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
-        self.left_panel.add_widget(left_hdr)
+        self.left_hdr.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
+        self.left_panel.add_widget(self.left_hdr)
 
         dev_scroll = ScrollView()
         self.dev_grid = GridLayout(cols=1, spacing=dp(5), size_hint_y=None)
@@ -758,42 +853,91 @@ class TransferLocalApp(App):
 
     def _on_window_resize(self, *_):
         new_compact = self._is_compact()
-        if new_compact != self.compact:
-            self.compact = new_compact
-            self._apply_responsive_layout()
+        changed = (new_compact != self.compact)
+        self.compact = new_compact
+        self._apply_responsive_layout()
+        if changed:
             self._render_devices()
             self._render_right()
 
+    def toggle_theme(self, *_):
+        nxt = "dark" if CURRENT_THEME == "light" else "light"
+        apply_palette(nxt)
+        self.cfg.set_theme(nxt)
+        self._refresh_theme_widgets()
+
+    def _refresh_theme_widgets(self):
+        self.top_bar.set_bg(C_PANEL)
+        self.top_bar.set_border(C_BORDER)
+        self.left_panel.set_bg(C_PANEL_ALT)
+        self.left_panel.set_border(C_BORDER)
+        self.right_panel.set_bg(C_PANEL)
+        self.right_panel.set_border(C_BORDER)
+        self.tx_box.set_bg(C_PANEL)
+        self.tx_box.set_border(C_BORDER)
+        self.my_lbl.color = C_TEXT
+        self.my_lbl.text = self._my_header_text()
+        self.left_hdr.color = C_TEXT
+        self.tx_title.color = C_MUTED
+        self.tx_details.color = C_MUTED
+        self.btn_scan.set_bg(C_OK)
+        self.btn_share.set_bg(C_PRIMARY if self.right_mode == "share" else C_BTN)
+        self.btn_perms.set_bg(C_PRIMARY if self.right_mode == "perms" else C_BTN)
+        self.btn_name.set_bg(C_BTN)
+        self.btn_theme.set_bg(C_BTN)
+        self.btn_theme.text = ("Negru" if self.compact else "Mod Negru") if CURRENT_THEME == "light" else ("Alb" if self.compact else "Mod Alb")
+        self.btn_about.set_bg(C_BTN)
+        for b in (self.btn_scan, self.btn_share, self.btn_perms, self.btn_name, self.btn_theme, self.btn_about, self.m_btn_dev, self.m_btn_right):
+            if hasattr(b, "_bc") and b._bc:
+                b._bc.rgba = C_BORDER
+        self.m_btn_dev.set_bg(C_PRIMARY if self.mobile_panel == "devices" else C_BTN)
+        self.m_btn_right.set_bg(C_PRIMARY if self.mobile_panel == "right" else C_BTN)
+        self._render_devices()
+        self._render_right()
+
     def _apply_responsive_layout(self):
         c = self.compact
-        if c:
+        narrow_desktop = (not c) and (Window.width < dp(900))
+        theme_txt_short = "Negru" if CURRENT_THEME == "light" else "Alb"
+        theme_txt_long = "Mod Negru" if CURRENT_THEME == "light" else "Mod Alb"
+
+        if c or narrow_desktop:
             self.top_bar.orientation = "vertical"
-            self.top_bar.height = dp(88)
+            btn_h = hsz(36) if c else dp(34)
+            brand_h = hsz(36) if c else dp(36)
+            self.top_bar.height = brand_h + btn_h + dp(18)
             self.top_bar.padding = (dp(8), dp(6))
-            self.top_bar.spacing = dp(5)
+            self.top_bar.spacing = dp(6)
 
             self.brand_row.size_hint = (1, None)
-            self.brand_row.height = dp(36)
+            self.brand_row.height = brand_h
 
             self.btn_row.size_hint = (1, None)
-            self.btn_row.height = dp(34)
-            specs = [
-                (self.btn_scan, "Scan", 0.9),
-                (self.btn_share, "Share", 0.9),
-                (self.btn_perms, "Acces", 0.9),
-                (self.btn_name, "Nume", 0.85),
-                (self.btn_about, "Info", 0.75),
-            ]
+            self.btn_row.height = btn_h
+            if c:
+                specs = [
+                    (self.btn_scan, "Scan", 0.9),
+                    (self.btn_share, "Share", 0.9),
+                    (self.btn_perms, "Acces", 0.9),
+                    (self.btn_name, "Nume", 0.85),
+                    (self.btn_theme, theme_txt_short, 0.9),
+                    (self.btn_about, "Info", 0.75),
+                ]
+                tf = fsz(11.5)
+            else:
+                specs = [
+                    (self.btn_scan, "Scanează", 1.0),
+                    (self.btn_share, "Share-ul meu", 1.15),
+                    (self.btn_perms, "Permisiuni", 1.05),
+                    (self.btn_name, "Nume", 0.8),
+                    (self.btn_theme, theme_txt_long, 1.05),
+                    (self.btn_about, "Despre", 0.85),
+                ]
+                tf = dp(12.5)
             for btn, txt, w in specs:
                 btn.text = txt
                 btn.size_hint_x = w
-                btn.font_size = dp(11.5)
-
-            if self.m_tabs.parent is None:
-                self.root_box.add_widget(self.m_tabs, index=2)
-            self._update_mobile_tab_label()
-            self.left_panel.size_hint = (1, 1)
-            self.right_panel.size_hint = (1, 1)
+                btn.font_size = tf
         else:
             self.top_bar.orientation = "horizontal"
             self.top_bar.height = dp(56)
@@ -802,12 +946,13 @@ class TransferLocalApp(App):
 
             self.brand_row.size_hint = (1, 1)
             self.btn_row.size_hint = (None, 1)
-            self.btn_row.width = dp(470)
+            self.btn_row.width = dp(555)
             specs = [
-                (self.btn_scan, "Scanează", 94),
-                (self.btn_share, "Share-ul meu", 112),
-                (self.btn_perms, "Permisiuni", 96),
-                (self.btn_name, "Nume", 70),
+                (self.btn_scan, "Scanează", 90),
+                (self.btn_share, "Share-ul meu", 108),
+                (self.btn_perms, "Permisiuni", 92),
+                (self.btn_name, "Nume", 68),
+                (self.btn_theme, theme_txt_long, 92),
                 (self.btn_about, "Despre", 74),
             ]
             for btn, txt, w in specs:
@@ -816,6 +961,16 @@ class TransferLocalApp(App):
                 btn.width = dp(w)
                 btn.font_size = dp(12.5)
 
+        if c:
+            self.m_tabs.height = hsz(38)
+            self.m_btn_dev.font_size = fsz(12.5)
+            self.m_btn_right.font_size = fsz(12.5)
+            if self.m_tabs.parent is None:
+                self.root_box.add_widget(self.m_tabs, index=2)
+            self._update_mobile_tab_label()
+            self.left_panel.size_hint = (1, 1)
+            self.right_panel.size_hint = (1, 1)
+        else:
             if self.m_tabs.parent is not None:
                 self.root_box.remove_widget(self.m_tabs)
             self.left_panel.size_hint = (0.28, 1)
@@ -848,7 +1003,7 @@ class TransferLocalApp(App):
     def _my_header_text(self):
         return (
             f"[b][size=14sp]{self.cfg.device_name}[/size][/b]\n"
-            f"[size=11sp][color=#0067C0]{self.os_name}  •  {get_local_ip()}:{API_PORT}[/color][/size]"
+            f"[size=11sp][color={HEX_ACCENT}]{self.os_name}  •  {get_local_ip()}:{API_PORT}[/color][/size]"
         )
 
     def _start_services(self):
@@ -914,20 +1069,20 @@ class TransferLocalApp(App):
     def _get_all_devices_sorted(self):
         online_map = self.discovery.get_online_map()
         known = {d["id"]: d for d in self.cfg.list_devices()}
-        merged = []
-        for pid, d in known.items():
-            info = dict(d)
-            is_on = pid in online_map
-            if is_on:
-                info.update(online_map[pid])
-            info["online"] = is_on
-            merged.append(info)
+        by_endpoint = {}
         for pid, p in online_map.items():
-            if pid not in known:
-                info = dict(p)
-                info["online"] = True
-                merged.append(info)
-        merged.sort(key=lambda x: (not x["online"], x.get("name", "").lower()))
+            if pid == self.cfg.device_id:
+                continue
+            info = dict(known.get(pid, {}))
+            info.update(p)
+            info["id"] = pid
+            info["online"] = True
+            ep = (info.get("ip", ""), int(info.get("port") or API_PORT))
+            prev = by_endpoint.get(ep)
+            if prev is None or info.get("last_seen", 0) >= prev.get("last_seen", 0):
+                by_endpoint[ep] = info
+        merged = list(by_endpoint.values())
+        merged.sort(key=lambda x: x.get("name", "").lower())
         return merged
 
     def _render_devices(self):
@@ -976,7 +1131,7 @@ class TransferLocalApp(App):
             row = ClickableRow(
                 bg_color=C_ROW_SEL if is_sel else C_PANEL,
                 border_color=C_PRIMARY if is_sel else C_BORDER,
-                radius=6, size_hint_y=None, height=dp(52),
+                radius=6, size_hint_y=None, height=hsz(52),
                 padding=(dp(8), dp(4)), spacing=dp(6),
             )
             row.bind(on_release=lambda _, dev=d: self.select_device(dev))
@@ -984,7 +1139,7 @@ class TransferLocalApp(App):
             status_txt = "Online" if d["online"] else "Offline"
             lbl = Label(
                 text=f"[color={dot_col}]●[/color] [b]{d['name']}[/b]\n"
-                     f"[size=10.5sp][color=#616E80]{d.get('os','')} • {d.get('ip','')} • {status_txt}[/color][/size]",
+                     f"[size=10.5sp][color={HEX_MUTED}]{d.get('os','')} • {d.get('ip','')} • {status_txt}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT,
                 shorten=True, shorten_from="right",
             )
@@ -1047,7 +1202,7 @@ class TransferLocalApp(App):
                 box.add_widget(img)
             welcome = Label(
                 text=f"[b][size=18sp]{APP_TITLE}[/size][/b]\n\n"
-                     f"[color=#616E80]• Alege un dispozitiv din stânga pentru a-i explora dosarele.\n"
+                     f"[color={HEX_MUTED}]• Alege un dispozitiv din stânga pentru a-i explora dosarele.\n"
                      f"• Apasă [b]Share-ul meu[/b] ca să alegi dosarele partajate.\n"
                      f"• Apasă [b]Permisiuni[/b] ca să controlezi accesul pe fiecare dosar.\n\n"
                      f"[size=11sp]{AUTHOR_LINE}\n{CONTACT_LINE}[/size][/color]",
@@ -1062,7 +1217,7 @@ class TransferLocalApp(App):
         self.right_panel.clear_widgets()
         lbl = Label(
             text=f"[b]{dev['name']}[/b] este momentan offline.\n\n"
-                 f"[color=#616E80]Poți să-i configurezi permisiunile oricând din [b]Permisiuni[/b].[/color]",
+                 f"[color={HEX_MUTED}]Poți să-i configurezi permisiunile oricând din [b]Permisiuni[/b].[/color]",
             markup=True, halign="center", valign="middle", color=C_TEXT,
         )
         lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(20), None)))
@@ -1108,12 +1263,12 @@ class TransferLocalApp(App):
         nav.add_widget(addr_box)
         self.right_panel.add_widget(nav)
 
-        # Bara de unelte
-        tb_scroll = ScrollView(do_scroll_y=False, size_hint_y=None, height=dp(38), bar_width=2)
-        self.toolbar = GridLayout(rows=1, spacing=dp(5), size_hint=(None, 1))
-        self.toolbar.bind(minimum_width=self.toolbar.setter("width"))
-        tb_scroll.add_widget(self.toolbar)
-        self.right_panel.add_widget(tb_scroll)
+        # Bara de unelte (trece automat pe randul urmator ca sa se vada TOATE comenzile)
+        self.toolbar = StackLayout(
+            orientation="lr-tb", spacing=dp(5), padding=(0, dp(2)), size_hint_y=None
+        )
+        self.toolbar.bind(minimum_height=self.toolbar.setter("height"))
+        self.right_panel.add_widget(self.toolbar)
         self._build_toolbar()
 
         # Antet coloane
@@ -1173,8 +1328,16 @@ class TransferLocalApp(App):
         has_sel = self.selected_entry is not None
         sel_is_file = has_sel and not self.selected_entry.get("is_dir")
 
-        def add_tb(text, cb, width=88, enabled=True, bg=C_BTN):
-            b = FlatButton(text=text, bg_color=bg, size_hint_x=None, width=dp(width), font_size=dp(11.5), bold=(bg != C_BTN))
+        tb_h = hsz(34)
+        tb_fs = fsz(11.5)
+        w_pad = 16 if IS_TOUCH else 0
+        def add_tb(text, cb, width=88, enabled=True, bg=None):
+            if bg is None:
+                bg = C_BTN
+            b = FlatButton(
+                text=text, bg_color=bg, size_hint=(None, None),
+                size=(dp(width + w_pad), tb_h), font_size=tb_fs, bold=(bg != C_BTN),
+            )
             b.disabled = not enabled
             b.bind(on_release=lambda *_: cb())
             self.toolbar.add_widget(b)
@@ -1209,8 +1372,8 @@ class TransferLocalApp(App):
                 padding=(dp(10), dp(4)), spacing=dp(8),
             )
             lbl = Label(
-                text=f"[color=#0067C0][b][UNITATE][/b][/color]  [b]{title}[/b]\n"
-                     f"[size=10.5sp][color=#616E80]{rpath}[/color][/size]",
+                text=f"[color={HEX_ACCENT}][b][UNITATE][/b][/color]  [b]{title}[/b]\n"
+                     f"[size=10.5sp][color={HEX_MUTED}]{rpath}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT,
                 shorten=True, shorten_from="right",
             )
@@ -1258,19 +1421,19 @@ class TransferLocalApp(App):
             row = ClickableRow(
                 bg_color=C_ROW_SEL if is_sel else C_ROW,
                 border_color=C_PRIMARY if is_sel else C_BORDER,
-                radius=5, size_hint_y=None, height=dp(44),
+                radius=5, size_hint_y=None, height=hsz(44),
                 padding=(dp(10), dp(2)), spacing=dp(8),
             )
-            tag = "[color=#C7730A][b][DOSAR][/b][/color]" if e["is_dir"] else "[color=#0067C0][FIȘIER][/color]"
+            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
             lbl = Label(
                 text=f"{tag}  {e['name']}",
-                markup=True, font_size=dp(12.5), halign="left", valign="middle", color=C_TEXT,
+                markup=True, font_size=fsz(12.5), halign="left", valign="middle", color=C_TEXT,
                 shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             row.add_widget(lbl)
 
-            sz = Label(text=e["size"], font_size=dp(11.5), color=C_MUTED, size_hint_x=None, width=dp(96), halign="right", valign="middle")
+            sz = Label(text=e["size"], font_size=fsz(11.5), color=C_MUTED, size_hint_x=None, width=dp(106), halign="right", valign="middle")
             sz.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             row.add_widget(sz)
 
@@ -1311,7 +1474,7 @@ class TransferLocalApp(App):
                 size_hint_y=None, height=dp(50),
                 padding=(dp(10), dp(4)), spacing=dp(8),
             )
-            tag = "[color=#C7730A][b][DOSAR][/b][/color]" if it["is_dir"] else "[color=#0067C0][b][FIȘIER][/b][/color]"
+            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else "[color={HEX_FILE}][b][FIȘIER][/b][/color]"
             lbl = Label(
                 text=f"{tag}  [b]{it['name']}[/b]\n[size=10.5sp]{self._perm_badges_text(perms)}[/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT if has_acc else C_MUTED,
@@ -1392,19 +1555,19 @@ class TransferLocalApp(App):
             row = ClickableRow(
                 bg_color=C_ROW_SEL if is_sel else C_ROW,
                 border_color=C_PRIMARY if is_sel else C_BORDER,
-                radius=5, size_hint_y=None, height=dp(44),
+                radius=5, size_hint_y=None, height=hsz(44),
                 padding=(dp(10), dp(2)), spacing=dp(8),
             )
-            tag = "[color=#C7730A][b][DOSAR][/b][/color]" if e["is_dir"] else "[color=#0067C0][FIȘIER][/color]"
+            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if e["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
             lbl = Label(
                 text=f"{tag}  {e['name']}",
-                markup=True, font_size=dp(12.5), halign="left", valign="middle", color=C_TEXT,
+                markup=True, font_size=fsz(12.5), halign="left", valign="middle", color=C_TEXT,
                 shorten=True, shorten_from="right",
             )
             lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             row.add_widget(lbl)
 
-            sz = Label(text=e["size"], font_size=dp(11.5), color=C_MUTED, size_hint_x=None, width=dp(96), halign="right", valign="middle")
+            sz = Label(text=e["size"], font_size=fsz(11.5), color=C_MUTED, size_hint_x=None, width=dp(106), halign="right", valign="middle")
             sz.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
             row.add_widget(sz)
 
@@ -1777,11 +1940,11 @@ class TransferLocalApp(App):
         self.right_panel.add_widget(scroll)
 
         for it in self.cfg.list_shares(include_received=True):
-            card = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, size_hint_y=None, height=dp(52), padding=(dp(10), dp(4)), spacing=dp(8))
-            tag = "[color=#C7730A][b][DOSAR][/b][/color]" if it["is_dir"] else "[color=#0067C0][FIȘIER][/color]"
+            card = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, size_hint_y=None, height=hsz(52), padding=(dp(10), dp(4)), spacing=dp(8))
+            tag = "[color={HEX_DIR}][b][DOSAR][/b][/color]" if it["is_dir"] else "[color={HEX_FILE}][FIȘIER][/color]"
             extra = " (implicit)" if it["system"] else ""
             t = Label(
-                text=f"{tag}  [b]{it['name']}{extra}[/b]\n[size=10.5sp][color=#616E80]{it['size']}[/color][/size]",
+                text=f"{tag}  [b]{it['name']}{extra}[/b]\n[size=10.5sp][color={HEX_MUTED}]{it['size']}[/color][/size]",
                 markup=True, halign="left", valign="middle", color=C_TEXT, shorten=True,
             )
             t.bind(size=lambda i, v: setattr(i, "text_size", (v[0], None)))
@@ -1808,7 +1971,7 @@ class TransferLocalApp(App):
         devices = self._get_all_devices_sorted()
         hdr = Label(
             text="[b]Permisiuni pe dispozitiv și pe dosar[/b]\n"
-                 "[size=11sp][color=#616E80]Alege un dispozitiv, apoi bifează la ce dosare are acces (Citire / Transfer / Scriere).[/color][/size]",
+                 "[size=11sp][color={HEX_MUTED}]Alege un dispozitiv, apoi bifează la ce dosare are acces (Citire / Transfer / Scriere).[/color][/size]",
             markup=True, halign="left", valign="top", size_hint_y=None, color=C_TEXT,
         )
         hdr.bind(
@@ -1866,7 +2029,7 @@ class TransferLocalApp(App):
                 trow.add_widget(ab)
                 card.add_widget(trow)
             else:
-                card = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, size_hint_y=None, height=dp(52), padding=(dp(10), dp(6)), spacing=dp(6))
+                card = RoundedBox(bg_color=C_PANEL_ALT, border_color=C_BORDER, radius=6, size_hint_y=None, height=hsz(52), padding=(dp(10), dp(6)), spacing=dp(6))
                 card.add_widget(lbl)
                 for key, title in [("read", "Citire"), ("transfer", "Transfer"), ("write", "Scriere")]:
                     tb = FlatToggle(text=title, state="down" if p[key] else "normal", size_hint_x=None, width=dp(74), bold=True, font_size=dp(12))
@@ -1887,26 +2050,81 @@ class TransferLocalApp(App):
 
     # ---------------- POPUPS ----------------
     def popup_about(self, *_):
-        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
+        outer = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(4))
+        scroll = ScrollView(size_hint=(1, 1))
+        content = BoxLayout(orientation="vertical", spacing=dp(10), padding=(dp(8), dp(6)), size_hint_y=None)
+        content.bind(minimum_height=content.setter("height"))
+
         if self.icon_path:
-            img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(96), dp(96)), pos_hint={"center_x": 0.5})
-            box.add_widget(img)
+            img_box = BoxLayout(size_hint=(1, None), height=dp(96))
+            img_box.add_widget(Widget())
+            img = Image(source=self.icon_path, size_hint=(None, None), size=(dp(92), dp(92)), allow_stretch=True, keep_ratio=True)
+            img_box.add_widget(img)
+            img_box.add_widget(Widget())
+            content.add_widget(img_box)
+
         lbl = Label(
-            text=f"[b][size=15sp]{APP_TITLE} v{APP_VERSION}[/size][/b]\n\n"
-                 f"{AUTHOR_LINE}\n"
-                 f"[color=#0067C0][b]{CONTACT_LINE}[/b][/color]\n\n"
-                 f"[size=11sp][color=#616E80]Transfer local rapid între Windows și Android, fără browser.[/color][/size]",
-            markup=True, halign="center", valign="middle", color=C_TEXT,
+            text=(
+                f"[b][size=16sp]{APP_TITLE} v{APP_VERSION}[/size][/b]\n"
+                f"{AUTHOR_LINE}\n"
+                f"[color={HEX_ACCENT}][b]{CONTACT_LINE}[/b][/color]\n\n"
+                f"[size=11.5sp][color={HEX_MUTED}]Transfer local rapid între Windows și Android, fără browser.[/color][/size]\n\n"
+                f"[b]Locație setări (config_v3.json):[/b]\n"
+                f"[size=11sp][color={HEX_MUTED}]{self.cfg.data_dir}[/color][/size]\n\n"
+                f"[b]Fișiere temporare (cache):[/b]\n"
+                f"[size=11sp][color={HEX_MUTED}]{self.cfg.cache_dir}[/color][/size]"
+            ),
+            markup=True, halign="center", valign="top", color=C_TEXT, size_hint_y=None,
         )
-        lbl.bind(size=lambda i, v: setattr(i, "text_size", (v[0] - dp(10), None)))
-        box.add_widget(lbl)
-        btns = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(8))
-        btn_exit = FlatButton(text="Închide aplicația", bg_color=C_DANGER, bold=True)
-        btn = FlatButton(text="Înapoi", bg_color=C_PRIMARY, bold=True)
+        lbl.bind(
+            width=lambda i, v: setattr(i, "text_size", (v - dp(8), None)),
+            texture_size=lambda i, v: setattr(i, "height", v[1] + dp(8)),
+        )
+        content.add_widget(lbl)
+
+        # Butoane utile: Deschide folder (PC), Goleste cache, Reseteaza setarile
+        tools = BoxLayout(size_hint_y=None, height=hsz(36), spacing=dp(6))
+        if not IS_TOUCH and sys.platform.startswith("win"):
+            b_open = FlatButton(text="Deschide folder", bg_color=C_BTN, font_size=dp(11.5))
+            b_open.bind(on_release=lambda *_: os.startfile(self.cfg.data_dir))
+            tools.add_widget(b_open)
+        b_cache = FlatButton(text="Golește cache", bg_color=C_WARN, font_size=fsz(11.5), bold=True)
+        b_reset = FlatButton(text="Resetează setările", bg_color=C_DANGER, font_size=fsz(11.5), bold=True)
+        tools.add_widget(b_cache)
+        tools.add_widget(b_reset)
+        content.add_widget(tools)
+
+        scroll.add_widget(content)
+        outer.add_widget(scroll)
+
+        btns = BoxLayout(size_hint_y=None, height=hsz(38), spacing=dp(8))
+        btn_exit = FlatButton(text="Închide aplicația", bg_color=C_DANGER, bold=True, font_size=fsz(12))
+        btn = FlatButton(text="Înapoi", bg_color=C_PRIMARY, bold=True, font_size=fsz(12))
         btns.add_widget(btn_exit)
         btns.add_widget(btn)
-        box.add_widget(btns)
-        pop = make_light_popup("Despre aplicație", box, size=(min(Window.width * 0.92, dp(390)), dp(315)))
+        outer.add_widget(btns)
+
+        pop_w = min(Window.width * 0.94, dp(480))
+        pop_h = min(Window.height * 0.90, dp(480))
+        pop = make_light_popup("Despre aplicație", outer, size=(pop_w, pop_h))
+
+        def do_clear_cache(*_):
+            n = self.cfg.clear_cache()
+            self.set_idle_status(f"Cache golit ({n} elemente temporare șterse).")
+
+        def do_reset(*_):
+            self.cfg.reset_settings()
+            self.selected_device_id = None
+            self.selected_device = None
+            self.remote_folder = None
+            self.clipboard = None
+            apply_palette("light")
+            self._refresh_theme_widgets()
+            pop.dismiss()
+            self.set_idle_status("Setările au fost resetate. Aplicația este ca nouă.")
+
+        b_cache.bind(on_release=do_clear_cache)
+        b_reset.bind(on_release=do_reset)
         btn.bind(on_release=pop.dismiss)
         btn_exit.bind(on_release=lambda *_: (pop.dismiss(), self.stop()))
         pop.open()
