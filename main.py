@@ -36,7 +36,7 @@ from client import PeerClient
 
 API_PORT = 5000
 APP_TITLE = "Transfer Local LAN"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 AUTHOR_LINE = "Aplicație creată și dezvoltată de GOP Ovidiu"
 CONTACT_LINE = "Nr. Telefon/WhatsApp: +40 766 517 650"
 
@@ -321,6 +321,23 @@ def request_android_permissions():
             request_permissions(perms)
         except Exception:
             pass
+        # Acces complet la toate fisierele (SD / USB) pe Android 11+ (API 30+)
+        try:
+            from jnius import autoclass
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            if BuildVersion.SDK_INT >= 30:
+                Environment = autoclass("android.os.Environment")
+                if not Environment.isExternalStorageManager():
+                    Settings = autoclass("android.provider.Settings")
+                    Intent = autoclass("android.content.Intent")
+                    Uri = autoclass("android.net.Uri")
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    activity = PythonActivity.mActivity
+                    intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                    intent.setData(Uri.parse("package:" + activity.getPackageName()))
+                    activity.startActivity(intent)
+        except Exception:
+            pass
 
 
 def default_browse_path():
@@ -358,7 +375,7 @@ def list_storage_roots():
                 if os.path.isdir(drive):
                     roots.append((drive, drive))
         home = os.path.expanduser("~")
-        for name, sub in [("Desktop", "Desktop"), ("Descărcări", "Downloads"), ("Documente", "Documents"), ("Muzică", "Music")]:
+        for name, sub in [("Desktop", "Desktop"), ("Descărcări", "Downloads"), ("Documente", "Documents"), ("Imagini", "Pictures"), ("Muzică", "Music"), ("Filme", "Videos")]:
             p = os.path.join(home, sub)
             if os.path.isdir(p):
                 roots.append((name, p))
@@ -449,6 +466,12 @@ def open_local_file_natively(filepath, open_with=False):
     if kivy_platform == "android":
         try:
             from jnius import autoclass
+            try:
+                StrictMode = autoclass("android.os.StrictMode")
+                VmPolicyBuilder = autoclass("android.os.StrictMode$VmPolicy$Builder")
+                StrictMode.setVmPolicy(VmPolicyBuilder().build())
+            except Exception:
+                pass
             Intent = autoclass("android.content.Intent")
             Uri = autoclass("android.net.Uri")
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -472,6 +495,34 @@ def open_local_file_natively(filepath, open_with=False):
         subprocess.Popen(["open", filepath])
     else:
         subprocess.Popen(["xdg-open", filepath])
+
+
+def open_native_windows_dialog(dirselect=False):
+    if not sys.platform.startswith("win"):
+        return []
+    try:
+        if dirselect:
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$d.Description = 'Alege un dosar'; "
+                "if ($d.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $d.SelectedPath }"
+            )
+        else:
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                "$d.Multiselect = $true; "
+                "$d.Title = 'Alege fisiere'; "
+                "if ($d.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $d.FileNames | ForEach-Object { Write-Output $_ } }"
+            )
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps],
+            creationflags=0x08000000,
+        ).decode("utf-8", errors="ignore")
+        return [line.strip() for line in out.splitlines() if line.strip() and os.path.exists(line.strip())]
+    except Exception:
+        return []
 
 
 def try_stream_natively(url, filename, open_with=False):
@@ -1065,7 +1116,8 @@ class TransferLocalApp(App):
             self.toolbar.add_widget(b)
 
         add_tb("+ Dosar nou", self.popup_mkdir, 94, in_folder and can_write, C_PRIMARY)
-        add_tb("↑ Trimite", lambda: self._open_file_chooser(False, self._do_upload), 84, in_folder and can_write, C_OK)
+        add_tb("↑ Fișiere", lambda: self._open_file_chooser(False, self._do_upload), 82, in_folder and can_write, C_OK)
+        add_tb("↑ Dosar", lambda: self._open_file_chooser(True, self._do_upload_folders), 76, in_folder and can_write, C_OK)
         add_tb("Deschide", self._act_open_selected, 80, has_sel and can_read)
         add_tb("Deschide cu...", self._act_open_with_selected, 106, sel_is_file and can_read)
         add_tb("Descarcă", self._act_download_selected, 82, has_sel and can_transfer)
@@ -1337,6 +1389,46 @@ class TransferLocalApp(App):
                     self.set_idle_status(str(e))
                     return
             Clock.schedule_once(lambda *_: self.set_idle_status("Transfer finalizat cu succes!"), 1.0)
+            if self.remote_folder:
+                Clock.schedule_once(lambda *_: self._load_remote_view())
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _do_upload_folders(self, paths):
+        if self.remote_folder:
+            iid, base_sub, _rn, _p = self.remote_folder
+        else:
+            iid, base_sub = self.cfg.RECEIVED_ID, ""
+
+        def worker():
+            for root_path in paths:
+                if not os.path.isdir(root_path):
+                    continue
+                folder_name = clean_filename(os.path.basename(root_path.rstrip(os.sep + "/")))
+                target_root_sub = f"{base_sub}/{folder_name}".strip("/")
+                try:
+                    self.remote_client.create_folder(iid, base_sub, folder_name)
+                except Exception:
+                    pass
+                for cur_dir, subdirs, files in os.walk(root_path):
+                    rel = os.path.relpath(cur_dir, root_path).replace("\\", "/")
+                    cur_sub = target_root_sub if rel == "." else f"{target_root_sub}/{rel}".strip("/")
+                    for sd in subdirs:
+                        try:
+                            self.remote_client.create_folder(iid, cur_sub, sd)
+                        except Exception:
+                            pass
+                    for fn in files:
+                        fp = os.path.join(cur_dir, fn)
+                        try:
+                            self.remote_client.upload_file(
+                                fp, iid, sub=cur_sub,
+                                on_progress=lambda d, t, s, f=fn: self.update_transfer(f"Trimitere dosar: {f}", d, t, s, C_OK),
+                            )
+                        except Exception as e:
+                            self.set_idle_status(str(e))
+                            return
+            Clock.schedule_once(lambda *_: self.set_idle_status("Dosar trimis cu succes!"), 1.0)
             if self.remote_folder:
                 Clock.schedule_once(lambda *_: self._load_remote_view())
 
@@ -1679,8 +1771,18 @@ class TransferLocalApp(App):
 
         btns = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
         cb = FlatButton(text="Anulează", bg_color=C_BTN)
-        ob = FlatButton(text="Selectează", bg_color=C_PRIMARY, bold=True)
         btns.add_widget(cb)
+        if sys.platform.startswith("win"):
+            wb = FlatButton(text="Windows Explorer", bg_color=C_OK, bold=True)
+            def open_win_native(*_):
+                def w_worker():
+                    res = open_native_windows_dialog(dirselect=dirselect)
+                    if res:
+                        Clock.schedule_once(lambda *_: (pop.dismiss(), on_done(res)))
+                threading.Thread(target=w_worker, daemon=True).start()
+            wb.bind(on_release=open_win_native)
+            btns.add_widget(wb)
+        ob = FlatButton(text="Selectează", bg_color=C_PRIMARY, bold=True)
         btns.add_widget(ob)
         box.add_widget(btns)
         sh = (0.95, 0.88) if self.compact else (0.86, 0.84)
